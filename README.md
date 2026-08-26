@@ -82,6 +82,18 @@ python src/analyser/penetration_analyser.py localhost:5000 --deep --exploit --ou
 
 **Syllabus Connection**: **Security testing and evaluation** with **incident response** preparation
 
+### Convert an Existing JSON Report
+
+```bash
+python src/reporter/report_cli.py reports/sast_report.json --type sast
+
+# Accessible plain terminal output
+python src/reporter/report_cli.py reports/sast_report.json --type sast --plain
+```
+
+The report converter generates a student-friendly PDF without rerunning the
+security analysis.
+
 ## 📚 Educational Exercises
 
 **Recommended Learning Sequence:**
@@ -181,4 +193,3 @@ All security tools auto-install in the environment.
 ---
 
 <p xmlns:cc="http://creativecommons.org/ns#" xmlns:dct="http://purl.org/dc/terms/"><a property="dct:title" rel="cc:attributionURL" href="https://github.com/TempeHS/Secure_Architecture_Sandbox_Testing_Environment">Secure Architecture Testing Environment</a> by <a rel="cc:attributionURL dct:creator" property="cc:attributionName" href="https://github.com/benpaddlejones">Ben Jones</a> is licenced under <a href="https://creativecommons.org/licences/by-nc-sa/4.0/?ref=chooser-v1" target="_blank" rel="licence noopener noreferrer" style="display:inline-block;">Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International<img style="height:22px!important;margin-left:3px;vertical-align:text-bottom;" src="https://mirrors.creativecommons.org/presskit/icons/cc.svg?ref=chooser-v1" alt=""><img style="height:22px!important;margin-left:3px;vertical-align:text-bottom;" src="https://mirrors.creativecommons.org/presskit/icons/by.svg?ref=chooser-v1" alt=""><img style="height:22px!important;margin-left:3px;vertical-align:text-bottom;" src="https://mirrors.creativecommons.org/presskit/icons/nc.svg?ref=chooser-v1" alt=""><img style="height:22px!important;margin-left:3px;vertical-align:text-bottom;" src="https://mirrors.creativecommons.org/presskit/icons/sa.svg?ref=chooser-v1" alt=""></a></p>
-

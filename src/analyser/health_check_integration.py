@@ -6,10 +6,14 @@ This module provides health check functionality for all security analysis tools.
 It ensures target applications are running before attempting security testing.
 """
 
-import sys
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
-from typing import List, Optional
 import re
+import sys
+from typing import List, Optional
+
+from terminal_ui import TerminalUI
 
 # Add the tests directory to the path to import the health checker
 tests_dir = Path(__file__).parent.parent.parent / 'tests'
@@ -82,7 +86,8 @@ def extract_ports_from_target(target: str) -> List[int]:
 
 def check_target_health(target: Optional[str] = None,
                         demo_apps: bool = False,
-                        verbose: bool = False) -> bool:
+                        verbose: bool = False,
+                        ui: Optional[TerminalUI] = None) -> bool:
     """
     Check if target applications are healthy and deploy if needed.
 
@@ -90,16 +95,20 @@ def check_target_health(target: Optional[str] = None,
         target: Target URL/hostname to check
         demo_apps: If True, check all demo application ports
         verbose: Enable verbose output
+        ui: Terminal presentation instance to reuse
 
     Returns:
         True if all targets are healthy, False otherwise
     """
+    ui = ui or TerminalUI()
+
     if not HEALTH_CHECK_AVAILABLE:
         if verbose:
-            print("⚠️  Health check not available - skipping app validation")
+            ui.message(
+                "Health check is unavailable; skipping app validation",
+                kind="warning",
+            )
         return True
-
-    print("🏥 Checking target application health...")
 
     # Determine which ports to check
     ports_to_check = []
@@ -107,51 +116,95 @@ def check_target_health(target: Optional[str] = None,
     if demo_apps:
         # Check all configured demo app ports
         ports_to_check = [3000, 5000, 8000, 9090]
-        print("🎯 Checking all demo application ports...")
+        ui.message("Checking all demo application ports")
     elif target:
         # Extract ports from target
         ports_to_check = extract_ports_from_target(target)
         if ports_to_check:
-            print(f"🎯 Checking target: {target} (ports: {ports_to_check})")
+            ui.message(
+                f"Checking target {target} on ports "
+                f"{', '.join(str(port) for port in ports_to_check)}"
+            )
         else:
-            print(f"🎯 No specific ports identified for target: {target}")
+            ui.message(
+                f"No specific ports identified for target: {target}",
+                kind="warning",
+            )
             return True
     else:
-        print("🎯 No specific target provided - skipping health check")
+        ui.message("No specific target provided; skipping health check")
         return True
 
     if not ports_to_check:
         if verbose:
-            print("📝 No ports to check - continuing...")
+            ui.message("No ports to check; continuing")
         return True
 
     # Run health check
     try:
-        results = run_health_check(ports_to_check)
+        health_output = StringIO()
+        with ui.activity("Checking application availability..."):
+            with redirect_stdout(health_output):
+                results = run_health_check(ports_to_check)
+
+        if verbose:
+            diagnostic_lines = [
+                line.strip()
+                for line in health_output.getvalue().splitlines()
+                if line.strip()
+            ]
+            if diagnostic_lines:
+                ui.note("Health Check Details", diagnostic_lines)
 
         # Check results
         failed_ports = [port for port,
                         healthy in results.items() if not healthy]
 
+        ui.table(
+            title="Application Health",
+            columns=(("Port", "cyan"), ("Status", "white")),
+            rows=(
+                (port, "Ready" if healthy else "Unavailable")
+                for port, healthy in results.items()
+            ),
+        )
+
         if failed_ports:
-            print(f"❌ Health check failed for ports: {failed_ports}")
-            print("💡 Some target applications may not be accessible")
+            ui.message(
+                "Health check failed for ports: "
+                f"{', '.join(str(port) for port in failed_ports)}",
+                kind="error",
+            )
+            ui.note(
+                "Suggested Next Step",
+                [
+                    "Start the teaching applications with: "
+                    "cd docker && docker-compose up -d",
+                    "Wait for startup, then rerun the command",
+                ],
+                style="yellow",
+            )
             return False
         else:
-            print("✅ All target applications are healthy!")
+            ui.message(
+                "All target applications are ready", kind="success"
+            )
             return True
 
-    except Exception as e:
-        if verbose:
-            print(f"⚠️  Health check error: {e}")
-        print("⚠️  Could not verify application health - continuing anyway...")
-        return True
+    except (OSError, RuntimeError) as error:
+        ui.message(f"Health check error: {error}", kind="error")
+        ui.message(
+            "Could not verify application health",
+            kind="error",
+        )
+        return False
 
 
 def ensure_apps_running(target: Optional[str] = None,
                         demo_apps: bool = False,
                         force_check: bool = True,
-                        verbose: bool = False) -> bool:
+                        verbose: bool = False,
+                        ui: Optional[TerminalUI] = None) -> bool:
     """
     Ensure target applications are running before security testing.
 
@@ -160,6 +213,7 @@ def ensure_apps_running(target: Optional[str] = None,
         demo_apps: If True, ensure all demo apps are running
         force_check: If True, always run health check
         verbose: Enable verbose output
+        ui: Terminal presentation instance to reuse
 
     Returns:
         True if apps are running or check was skipped, False if failed
@@ -167,17 +221,21 @@ def ensure_apps_running(target: Optional[str] = None,
     if not force_check:
         return True
 
-    print("🚀 Ensuring target applications are ready for security testing...")
+    ui = ui or TerminalUI()
+    ui.section("Application Readiness Check")
 
-    success = check_target_health(target, demo_apps, verbose)
+    success = check_target_health(target, demo_apps, verbose, ui)
 
     if success:
-        print("🎉 Target applications are ready for testing!")
+        ui.message(
+            "Target applications are ready for testing", kind="success"
+        )
     else:
-        print("⚠️  Some applications may not be available")
-        print("💡 Security tests may fail if applications are not running")
+        ui.message(
+            "Some applications are unavailable; security tests may fail",
+            kind="warning",
+        )
 
-    print()  # Add spacing before main analysis
     return success
 
 

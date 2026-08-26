@@ -23,6 +23,8 @@ from typing import Dict, List, Any, Optional
 # Add the src directory to the Python path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from terminal_ui import TerminalUI
+
 try:
     from reporter.report_generator import MarkdownReportGenerator
     MARKDOWN_AVAILABLE = True
@@ -39,8 +41,16 @@ except ImportError:
 class ComprehensiveSecurityReporter:
     """Orchestrates security testing tools and generates comprehensive reports"""
 
-    def __init__(self, educational_mode: bool = False):
+    def __init__(
+        self,
+        educational_mode: bool = False,
+        *,
+        ui: TerminalUI | None = None,
+        verbose: bool = False,
+    ):
         self.educational_mode = educational_mode
+        self.ui = ui or TerminalUI()
+        self.verbose = verbose
         self.reports_dir = Path("reports")
         self.reports_dir.mkdir(exist_ok=True)
         self.session_id = str(uuid.uuid4())[:8]
@@ -70,23 +80,37 @@ class ComprehensiveSecurityReporter:
     ) -> str:
         """Run comprehensive security assessment using all available tools"""
 
-        print("🛡️  COMPREHENSIVE SECURITY ASSESSMENT")
-        print("=" * 70)
-        print(f"Session ID: {self.session_id}")
-        print(f"Timestamp: {self.timestamp.strftime('%Y-%m-%d %H:%M:%S')}")
-
-        if demo_mode:
-            print("🎯 Mode: Demo Applications Testing")
-        else:
-            print(f"🎯 Target URL: {target_url}")
-            print(f"📁 Target Path: {target_path}")
-
         pentest_status = "Enabled" if include_pentest else "Disabled"
         network_status = "Enabled" if include_network else "Disabled"
-        print(f"🔍 Penetration Testing: {pentest_status}")
-        print(f"🌐 Network Analysis: {network_status}")
-        print(f"⚡ Quick Scan: {'Yes' if quick_scan else 'No'}")
-        print()
+        details = {
+            "Session ID": self.session_id,
+            "Timestamp": self.timestamp.strftime('%Y-%m-%d %H:%M:%S'),
+            "Mode": (
+                "Demo applications"
+                if demo_mode else "Specific target"
+            ),
+            "Penetration testing": pentest_status,
+            "Network analysis": network_status,
+            "Quick scan": "Yes" if quick_scan else "No",
+        }
+        if not demo_mode:
+            details["Target URL"] = target_url or "Not provided"
+            details["Target path"] = target_path or "Current directory"
+        self.ui.header(
+            "Comprehensive Security Assessment",
+            subtitle="Combining multiple security-testing perspectives.",
+            details=details,
+        )
+        if include_pentest:
+            self.ui.note(
+                "Ethical Testing Boundary",
+                [
+                    "Penetration testing performs active security checks",
+                    "Only test local applications you own or are authorised to test",
+                    "Instructor supervision is required for exploitation activities",
+                ],
+                style="yellow",
+            )
 
         # Run security analyses
         self._run_sast_analysis(target_path, demo_mode, quick_scan)
@@ -104,8 +128,11 @@ class ComprehensiveSecurityReporter:
         report_path = self._generate_comprehensive_report(
             output_prefix, output_format)
 
-        print("\n✅ Comprehensive security assessment completed!")
-        print(f"📄 Report saved to: {report_path}")
+        self.ui.message(
+            "Comprehensive security assessment completed",
+            kind="success",
+        )
+        self.ui.message(f"Report saved to: {report_path}", kind="success")
 
         return report_path
 
@@ -116,8 +143,7 @@ class ComprehensiveSecurityReporter:
         quick_scan: bool
     ) -> None:
         """Run Static Application Security Testing"""
-        print("🔍 1. STATIC APPLICATION SECURITY TESTING (SAST)")
-        print("-" * 50)
+        self.ui.section("1. Static Application Security Testing (SAST)")
 
         try:
             cmd = [sys.executable, str(self.sast_cli)]
@@ -138,24 +164,31 @@ class ComprehensiveSecurityReporter:
             cmd.extend(["--output", str(sast_output)])
 
             self.execution_log.append(f"Running SAST: {' '.join(cmd)}")
-            print(f"   Command: {' '.join(cmd)}")
+            if self.verbose:
+                self.ui.message(f"Command: {' '.join(cmd)}")
 
-            result = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=300
-            )
+            with self.ui.activity("Running static code analysis..."):
+                result = subprocess.run(
+                    cmd, capture_output=True, text=True, timeout=300
+                )
 
             if result.returncode == 0:
-                print("   ✅ SAST analysis completed successfully")
+                self.ui.message(
+                    "SAST analysis completed successfully", kind="success"
+                )
                 self._load_report("sast", sast_output)
             else:
-                print(f"   ❌ SAST analysis failed: {result.stderr}")
+                self.ui.message(
+                    f"SAST analysis failed: {result.stderr.strip()}",
+                    kind="error",
+                )
                 self.execution_log.append(f"SAST failed: {result.stderr}")
 
         except subprocess.TimeoutExpired:
-            print("   ⏰ SAST analysis timed out")
+            self.ui.message("SAST analysis timed out", kind="error")
             self.execution_log.append("SAST timed out")
         except Exception as e:
-            print(f"   ❌ SAST analysis error: {str(e)}")
+            self.ui.message(f"SAST analysis error: {e}", kind="error")
             self.execution_log.append(f"SAST error: {str(e)}")
 
     def _run_dast_analysis(
@@ -165,8 +198,7 @@ class ComprehensiveSecurityReporter:
         quick_scan: bool
     ) -> None:
         """Run Dynamic Application Security Testing"""
-        print("\n🌐 2. DYNAMIC APPLICATION SECURITY TESTING (DAST)")
-        print("-" * 50)
+        self.ui.section("2. Dynamic Application Security Testing (DAST)")
 
         try:
             cmd = [sys.executable, str(self.dast_cli)]
@@ -176,7 +208,10 @@ class ComprehensiveSecurityReporter:
             elif target_url:
                 cmd.append(target_url)
             else:
-                print("   ⚠️  No target URL provided, skipping DAST")
+                self.ui.message(
+                    "No target URL provided; skipping DAST",
+                    kind="warning",
+                )
                 return
 
             cmd.extend(["--format", "json"])
@@ -193,24 +228,31 @@ class ComprehensiveSecurityReporter:
             cmd.extend(["--output", str(dast_output)])
 
             self.execution_log.append(f"Running DAST: {' '.join(cmd)}")
-            print(f"   Command: {' '.join(cmd)}")
+            if self.verbose:
+                self.ui.message(f"Command: {' '.join(cmd)}")
 
-            result = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=600
-            )
+            with self.ui.activity("Testing the running web application..."):
+                result = subprocess.run(
+                    cmd, capture_output=True, text=True, timeout=600
+                )
 
             if result.returncode == 0:
-                print("   ✅ DAST analysis completed successfully")
+                self.ui.message(
+                    "DAST analysis completed successfully", kind="success"
+                )
                 self._load_report("dast", dast_output)
             else:
-                print(f"   ❌ DAST analysis failed: {result.stderr}")
+                self.ui.message(
+                    f"DAST analysis failed: {result.stderr.strip()}",
+                    kind="error",
+                )
                 self.execution_log.append(f"DAST failed: {result.stderr}")
 
         except subprocess.TimeoutExpired:
-            print("   ⏰ DAST analysis timed out")
+            self.ui.message("DAST analysis timed out", kind="error")
             self.execution_log.append("DAST timed out")
         except Exception as e:
-            print(f"   ❌ DAST analysis error: {str(e)}")
+            self.ui.message(f"DAST analysis error: {e}", kind="error")
             self.execution_log.append(f"DAST error: {str(e)}")
 
     def _run_network_analysis(
@@ -220,8 +262,7 @@ class ComprehensiveSecurityReporter:
         quick_scan: bool
     ) -> None:
         """Run Network Traffic Analysis"""
-        print("\n🌐 3. NETWORK TRAFFIC ANALYSIS")
-        print("-" * 50)
+        self.ui.section("3. Network Traffic Analysis")
 
         try:
             cmd = [sys.executable, str(self.network_cli)]
@@ -245,27 +286,36 @@ class ComprehensiveSecurityReporter:
 
             self.execution_log.append(
                 f"Running Network Analysis: {' '.join(cmd)}")
-            print(f"   Command: {' '.join(cmd)}")
-            print(f"   Duration: {duration} seconds")
+            if self.verbose:
+                self.ui.message(f"Command: {' '.join(cmd)}")
+            self.ui.message(f"Monitoring duration: {duration} seconds")
 
-            result = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=duration + 30
-            )
+            with self.ui.activity("Analysing network activity..."):
+                result = subprocess.run(
+                    cmd, capture_output=True, text=True, timeout=duration + 30
+                )
 
             if result.returncode == 0:
-                print("   ✅ Network analysis completed successfully")
+                self.ui.message(
+                    "Network analysis completed successfully", kind="success"
+                )
                 self._load_report("network", network_output)
             else:
-                print(f"   ❌ Network analysis failed: {result.stderr}")
+                self.ui.message(
+                    f"Network analysis failed: {result.stderr.strip()}",
+                    kind="error",
+                )
                 self.execution_log.append(
                     f"Network analysis failed: {result.stderr}"
                 )
 
         except subprocess.TimeoutExpired:
-            print("   ⏰ Network analysis timed out")
+            self.ui.message("Network analysis timed out", kind="error")
             self.execution_log.append("Network analysis timed out")
         except Exception as e:
-            print(f"   ❌ Network analysis error: {str(e)}")
+            self.ui.message(
+                f"Network analysis error: {e}", kind="error"
+            )
             self.execution_log.append(f"Network analysis error: {str(e)}")
 
     def _run_penetration_testing(
@@ -275,10 +325,11 @@ class ComprehensiveSecurityReporter:
         quick_scan: bool
     ) -> None:
         """Run Penetration Testing"""
-        print("\n💥 4. PENETRATION TESTING")
-        print("-" * 50)
-        print("⚠️  WARNING: Penetration testing performs active exploitation")
-        print("   Only test applications you own or have explicit permission")
+        self.ui.section("4. Penetration Testing")
+        self.ui.message(
+            "Active testing is restricted to authorised sandbox targets",
+            kind="warning",
+        )
 
         try:
             cmd = [sys.executable, str(self.pentest_cli)]
@@ -288,7 +339,10 @@ class ComprehensiveSecurityReporter:
             elif target_url:
                 cmd.append(target_url)
             else:
-                print("   ⚠️  No target URL provided, skipping penetration testing")
+                self.ui.message(
+                    "No target URL provided; skipping penetration testing",
+                    kind="warning",
+                )
                 return
 
             cmd.extend(["--format", "json"])
@@ -307,26 +361,41 @@ class ComprehensiveSecurityReporter:
 
             self.execution_log.append(
                 f"Running Penetration Testing: {' '.join(cmd)}")
-            print(f"   Command: {' '.join(cmd)}")
+            if self.verbose:
+                self.ui.message(f"Command: {' '.join(cmd)}")
 
-            result = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=900
-            )
+            with self.ui.activity(
+                "Running supervised penetration-testing checks..."
+            ):
+                result = subprocess.run(
+                    cmd, capture_output=True, text=True, timeout=900
+                )
 
             if result.returncode == 0:
-                print("   ✅ Penetration testing completed successfully")
+                self.ui.message(
+                    "Penetration testing completed successfully",
+                    kind="success",
+                )
                 self._load_report("pentest", pentest_output)
             else:
-                print(f"   ❌ Penetration testing failed: {result.stderr}")
+                self.ui.message(
+                    "Penetration testing failed: "
+                    f"{result.stderr.strip()}",
+                    kind="error",
+                )
                 self.execution_log.append(
                     f"Penetration testing failed: {result.stderr}"
                 )
 
         except subprocess.TimeoutExpired:
-            print("   ⏰ Penetration testing timed out")
+            self.ui.message(
+                "Penetration testing timed out", kind="error"
+            )
             self.execution_log.append("Penetration testing timed out")
         except Exception as e:
-            print(f"   ❌ Penetration testing error: {str(e)}")
+            self.ui.message(
+                f"Penetration testing error: {e}", kind="error"
+            )
             self.execution_log.append(f"Penetration testing error: {str(e)}")
 
     def _load_report(self, analyser_type: str, report_path: Path) -> None:
@@ -337,13 +406,21 @@ class ComprehensiveSecurityReporter:
                     report_data = json.load(f)
                 self.individual_reports[analyser_type] = report_data
                 findings_count = self._count_findings(report_data)
-                print(f"   📊 Loaded {analyser_type.upper()} report "
-                      f"with {findings_count} findings")
+                self.ui.message(
+                    f"Loaded {analyser_type.upper()} report with "
+                    f"{findings_count} findings"
+                )
             else:
-                print(f"   ⚠️  Report file not found: {report_path}")
+                self.ui.message(
+                    f"Report file not found: {report_path}",
+                    kind="warning",
+                )
 
         except Exception as e:
-            print(f"   ❌ Failed to load {analyser_type} report: {str(e)}")
+            self.ui.message(
+                f"Failed to load {analyser_type} report: {e}",
+                kind="error",
+            )
             self.execution_log.append(
                 f"Failed to load {analyser_type} report: {str(e)}"
             )
@@ -362,11 +439,11 @@ class ComprehensiveSecurityReporter:
 
     def _generate_comprehensive_report(self, output_prefix: str, output_format: str = "json") -> str:
         """Generate comprehensive report in specified format"""
-        print("\n📄 5. GENERATING COMPREHENSIVE REPORT")
-        print("-" * 50)
+        self.ui.section("Final Combined Report")
 
         # Generate comprehensive data
         comprehensive_data = self._create_comprehensive_json()
+        self._display_comprehensive_summary(comprehensive_data)
 
         if output_format == 'json':
             # JSON only
@@ -375,7 +452,9 @@ class ComprehensiveSecurityReporter:
             )
             with open(json_report_path, 'w') as f:
                 json.dump(comprehensive_data, f, indent=2)
-            print(f"   ✅ JSON report saved: {json_report_path}")
+            self.ui.message(
+                f"JSON report saved: {json_report_path}", kind="success"
+            )
             return str(json_report_path)
 
         elif output_format == 'md':
@@ -390,7 +469,9 @@ class ComprehensiveSecurityReporter:
             # Save JSON
             with open(json_report_path, 'w') as f:
                 json.dump(comprehensive_data, f, indent=2)
-            print(f"   ✅ JSON report saved: {json_report_path}")
+            self.ui.message(
+                f"JSON report saved: {json_report_path}", kind="success"
+            )
 
             # Generate markdown
             if MARKDOWN_AVAILABLE:
@@ -401,13 +482,21 @@ class ComprehensiveSecurityReporter:
                         analyser_type='comprehensive',
                         output_file=str(md_report_path.name)
                     )
-                    print(f"   ✅ Markdown report saved: {md_report_path}")
+                    self.ui.message(
+                        f"Markdown report saved: {md_report_path}",
+                        kind="success",
+                    )
                     return str(md_report_path)
                 except Exception as e:
-                    print(f"   ❌ Failed to generate markdown report: {e}")
+                    self.ui.message(
+                        f"Failed to generate markdown report: {e}",
+                        kind="error",
+                    )
                     return str(json_report_path)
             else:
-                print("   ❌ Markdown generation not available")
+                self.ui.message(
+                    "Markdown generation not available", kind="error"
+                )
                 return str(json_report_path)
 
         elif output_format == 'pdf':
@@ -425,7 +514,9 @@ class ComprehensiveSecurityReporter:
             # Save JSON
             with open(json_report_path, 'w') as f:
                 json.dump(comprehensive_data, f, indent=2)
-            print(f"   ✅ JSON report saved: {json_report_path}")
+            self.ui.message(
+                f"JSON report saved: {json_report_path}", kind="success"
+            )
 
             # Generate markdown
             if MARKDOWN_AVAILABLE:
@@ -436,7 +527,10 @@ class ComprehensiveSecurityReporter:
                         analyser_type='comprehensive',
                         output_file=str(md_report_path.name)
                     )
-                    print(f"   ✅ Markdown report saved: {md_report_path}")
+                    self.ui.message(
+                        f"Markdown report saved: {md_report_path}",
+                        kind="success",
+                    )
 
                     # Convert to PDF
                     if PDF_AVAILABLE:
@@ -448,20 +542,33 @@ class ComprehensiveSecurityReporter:
                                 input_file=Path(md_report_path),
                                 output_file=Path(pdf_report_path)
                             )
-                            print(f"   ✅ PDF report saved: {pdf_report_path}")
+                            self.ui.message(
+                                f"PDF report saved: {pdf_report_path}",
+                                kind="success",
+                            )
                             return str(pdf_report_path)
                         except Exception as e:
-                            print(f"   ❌ Failed to convert to PDF: {e}")
+                            self.ui.message(
+                                f"Failed to convert to PDF: {e}",
+                                kind="error",
+                            )
                             return str(md_report_path)
                     else:
-                        print("   ❌ PDF conversion not available")
+                        self.ui.message(
+                            "PDF conversion not available", kind="error"
+                        )
                         return str(md_report_path)
 
                 except Exception as e:
-                    print(f"   ❌ Failed to generate markdown report: {e}")
+                    self.ui.message(
+                        f"Failed to generate markdown report: {e}",
+                        kind="error",
+                    )
                     return str(json_report_path)
             else:
-                print("   ❌ Markdown generation not available")
+                self.ui.message(
+                    "Markdown generation not available", kind="error"
+                )
                 return str(json_report_path)
 
         else:
@@ -471,8 +578,42 @@ class ComprehensiveSecurityReporter:
             )
             with open(json_report_path, 'w') as f:
                 json.dump(comprehensive_data, f, indent=2)
-            print(f"   ✅ JSON report saved: {json_report_path}")
+            self.ui.message(
+                f"JSON report saved: {json_report_path}", kind="success"
+            )
             return str(json_report_path)
+
+    def _display_comprehensive_summary(
+        self,
+        comprehensive_data: Dict[str, Any],
+    ) -> None:
+        """Display the combined assessment before saving report artefacts."""
+        summary = comprehensive_data['executive_summary']
+        severity = summary['severity_distribution']
+        self.ui.table(
+            title="Combined Risk Summary",
+            columns=(("Measure", "cyan"), ("Result", "white")),
+            rows=(
+                ("Analysers completed", summary['analysers_completed']),
+                ("Total findings", summary['total_findings']),
+                ("Overall risk level", summary['overall_risk_level']),
+                (
+                    "Overall risk score",
+                    f"{summary['overall_risk_score']:.1f}/100",
+                ),
+                ("Critical", severity['critical']),
+                ("High", severity['high']),
+                ("Medium", severity['medium']),
+                ("Low", severity['low']),
+            ),
+        )
+        recommendations = summary.get('key_recommendations', [])
+        if recommendations:
+            self.ui.note(
+                "Key Recommendations",
+                recommendations,
+                style="blue",
+            )
 
     def _create_comprehensive_json(self) -> Dict[str, Any]:
         """Create comprehensive JSON report combining all analyser results"""
@@ -1469,26 +1610,31 @@ Note: Only test applications you own or have explicit permission to test.
         '--quiet', '-q', action='store_true',
         help='Quiet mode - minimal output'
     )
+    parser.add_argument(
+        '--plain', action='store_true',
+        help='Use simple text output without colours or tables'
+    )
 
     args = parser.parse_args()
+    ui = TerminalUI(plain=args.plain)
 
     # Validation
     if not args.demo_apps and not args.target_url:
-        print("Error: Either target URL or --demo-apps must be specified")
-        print("Example: python comprehensive_security_report.py "
-              "http://localhost:5000")
+        ui.message(
+            "Either target URL or --demo-apps must be specified",
+            kind="error",
+        )
+        ui.message(
+            "Example: python comprehensive_security_report.py "
+            "http://localhost:5000"
+        )
         sys.exit(1)
-
-    # Security warning for penetration testing
-    if args.include_pentest:
-        print("⚠️  WARNING: Penetration testing mode enabled")
-        print("Only test applications you own or have explicit permission")
-        print("Unauthorised penetration testing is illegal")
-        print()
 
     # Initialize reporter
     reporter = ComprehensiveSecurityReporter(
-        educational_mode=args.educational
+        educational_mode=args.educational,
+        ui=ui,
+        verbose=args.verbose,
     )
 
     # Run comprehensive assessment
@@ -1504,14 +1650,11 @@ Note: Only test applications you own or have explicit permission to test.
             output_format=args.format
         )
 
-        print("\n🎉 Comprehensive security assessment completed successfully!")
-        print(f"📄 Full report available at: {report_path}")
-
     except KeyboardInterrupt:
-        print("\n⚠️  Assessment interrupted by user")
+        ui.message("Assessment interrupted by user", kind="warning")
         sys.exit(1)
     except Exception as e:
-        print(f"\n❌ Assessment failed: {str(e)}")
+        ui.message(f"Assessment failed: {e}", kind="error")
         if args.verbose:
             import traceback
             traceback.print_exc()

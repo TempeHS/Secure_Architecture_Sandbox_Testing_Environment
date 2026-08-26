@@ -1,52 +1,54 @@
 #!/usr/bin/env python3
-"""
-Verification script to test the Cybersecurity Sandbox environment
-This script confirms that all dependencies are correctly installed
-"""
+"""Verify that the Cybersecurity Sandbox dependencies are available."""
 
-import sys
-import subprocess
+import argparse
 import importlib
+import subprocess
+import sys
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+SRC_DIR = PROJECT_ROOT / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from terminal_ui import TerminalUI
 
 
 def test_python_package(package_name, import_name=None):
-    """Test if a Python package can be imported"""
-    if import_name is None:
-        import_name = package_name
-
+    """Test if a Python package can be imported."""
+    import_name = import_name or package_name
     try:
         importlib.import_module(import_name)
-        print(f"✅ {package_name}: Available")
         return True
     except ImportError:
-        print(f"❌ {package_name}: Not available")
         return False
 
 
 def test_command_tool(tool_name, command):
-    """Test if a command-line tool is available"""
+    """Test if a command-line tool is available."""
     try:
         result = subprocess.run(
-            command, capture_output=True, text=True, timeout=10)
-        if result.returncode == 0:
-            print(f"✅ {tool_name}: Available")
-            return True
-        else:
-            print(f"❌ {tool_name}: Available but returned error")
-            return False
-    except (subprocess.TimeoutExpired, FileNotFoundError):
-        print(f"❌ {tool_name}: Not available")
-        return False
-    except Exception as e:
-        print(f"❌ {tool_name}: Error - {str(e)}")
+            command, capture_output=True, text=True, timeout=10
+        )
+        return result.returncode == 0
+    except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
         return False
 
 
-def main():
-    print("🔍 Verifying Cybersecurity Sandbox Environment...\n")
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Verify the cybersecurity sandbox environment."
+    )
+    parser.add_argument(
+        "--plain",
+        action="store_true",
+        help="Use plain text output without colours or table borders.",
+    )
+    args = parser.parse_args(argv)
+    ui = TerminalUI(plain=args.plain)
+    ui.header("Cybersecurity Sandbox", subtitle="Environment verification")
 
-    # Test Python packages
-    print("📦 Testing Python packages:")
     python_packages = [
         ("Flask", "flask"),
         ("Requests", "requests"),
@@ -61,17 +63,19 @@ def main():
         ("ReportLab", "reportlab"),
         ("Python-nmap", "nmap"),
     ]
+    python_results = [
+        (name, test_python_package(name, import_name))
+        for name, import_name in python_packages
+    ]
+    ui.table(
+        title="Python packages",
+        columns=[("Package", "cyan"), ("Status", "bold")],
+        rows=[
+            (name, "Available" if available else "Unavailable")
+            for name, available in python_results
+        ],
+    )
 
-    python_available = 0
-    for package_name, import_name in python_packages:
-        if test_python_package(package_name, import_name):
-            python_available += 1
-
-    print(
-        f"\n📊 {python_available}/{len(python_packages)} Python packages available\n")
-
-    # Test command-line tools
-    print("🔧 Testing command-line tools:")
     cli_tools = [
         ("Python3", ["python3", "--version"]),
         ("Pip3", ["python3", "-m", "pip", "--version"]),
@@ -84,55 +88,61 @@ def main():
         ("Git", ["git", "--version"]),
         ("Docker", ["docker", "--version"]),
     ]
+    cli_results = [
+        (name, test_command_tool(name, command))
+        for name, command in cli_tools
+    ]
+    ui.table(
+        title="Command-line tools",
+        columns=[("Tool", "cyan"), ("Status", "bold")],
+        rows=[
+            (name, "Available" if available else "Unavailable")
+            for name, available in cli_results
+        ],
+    )
 
-    cli_available = 0
-    for tool_name, command in cli_tools:
-        if test_command_tool(tool_name, command):
-            cli_available += 1
-
-    print(f"\n📊 {cli_available}/{len(cli_tools)} command-line tools available\n")
-
-    # Test Flask specifically
-    print("🌐 Testing Flask application capability:")
     try:
         import flask
-        print(f"✅ Flask version: {flask.__version__}")
 
-        # Test creating a simple Flask app
         app = flask.Flask(__name__)
 
-        @app.route('/test')
+        @app.route("/test")
         def test():
             return "Flask is working!"
 
-        print("✅ Flask app creation: Success")
         flask_working = True
-    except Exception as e:
-        print(f"❌ Flask test failed: {e}")
+        ui.message("Flask application creation succeeded", kind="success")
+    except ImportError as error:
         flask_working = False
+        ui.message(f"Flask application test failed: {error}", kind="error")
 
-    # Summary
-    print("\n" + "="*50)
-    print("📋 ENVIRONMENT VERIFICATION SUMMARY")
-    print("="*50)
-
-    total_available = python_available + \
-        cli_available + (1 if flask_working else 0)
+    python_available = sum(result for _, result in python_results)
+    cli_available = sum(result for _, result in cli_results)
+    total_available = python_available + cli_available + int(flask_working)
     total_expected = len(python_packages) + len(cli_tools) + 1
+    ui.table(
+        title="Environment verification summary",
+        columns=[("Component", "cyan"), ("Available", "bold")],
+        rows=[
+            ("Python packages", f"{python_available}/{len(python_packages)}"),
+            ("CLI tools", f"{cli_available}/{len(cli_tools)}"),
+            ("Flask capability", "Available" if flask_working else "Unavailable"),
+            ("Overall", f"{total_available}/{total_expected}"),
+        ],
+    )
 
-    print(f"📦 Python packages: {python_available}/{len(python_packages)}")
-    print(f"🔧 CLI tools: {cli_available}/{len(cli_tools)}")
-    print(f"🌐 Flask capability: {'✅' if flask_working else '❌'}")
-    print(f"📊 Overall: {total_available}/{total_expected} components working")
-
-    if total_available >= total_expected * 0.9:  # 90% threshold
-        print("\n🎉 Environment is ready for cybersecurity education!")
-        print("🚀 You can start developing Flask applications and using security tools.")
+    if total_available >= total_expected * 0.9:
+        ui.message(
+            "Environment is ready for cybersecurity education.",
+            kind="success",
+        )
         return 0
-    else:
-        print("\n⚠️  Environment setup may be incomplete.")
-        print("🔧 Some tools or packages may need manual installation.")
-        return 1
+
+    ui.message(
+        "Environment setup may be incomplete. Review unavailable components.",
+        kind="warning",
+    )
+    return 1
 
 
 if __name__ == "__main__":

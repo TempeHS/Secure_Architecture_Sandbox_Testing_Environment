@@ -15,6 +15,7 @@ import socket
 import struct
 import time
 import json
+import logging
 import subprocess
 import threading
 import re
@@ -24,6 +25,8 @@ from typing import Dict, List, Any, Optional, Tuple
 import ipaddress
 
 from .vulnerability_database import VulnerabilityDatabase
+
+logger = logging.getLogger(__name__)
 
 
 class NetworkAnalyser:
@@ -91,9 +94,11 @@ class NetworkAnalyser:
         Returns:
             Dictionary containing capture results and analysis
         """
-        print(
-            f"🌐 Starting network traffic capture on interface: {self.interface}")
-        print(f"⏱️  Capture duration: {duration} seconds")
+        logger.info(
+            "Starting network traffic capture on interface %s for %s seconds",
+            self.interface,
+            duration,
+        )
 
         self.start_time = datetime.now()
         self.is_monitoring = True
@@ -141,7 +146,7 @@ class NetworkAnalyser:
         Returns:
             Dictionary containing active connections and analysis
         """
-        print("🔍 Analysing active network connections...")
+        logger.info("Analysing active network connections")
 
         connections = self._get_active_connections()
         suspicious_connections = self._analyse_connections(connections)
@@ -170,7 +175,7 @@ class NetworkAnalyser:
         Returns:
             Dictionary containing DNS analysis results
         """
-        print("🔍 Analysing DNS traffic patterns...")
+        logger.info("Analysing DNS traffic patterns")
 
         # Capture DNS traffic specifically
         dns_filter = "port 53"
@@ -192,7 +197,7 @@ class NetworkAnalyser:
         Returns:
             Dictionary containing service scan results
         """
-        print(f"🔍 Scanning network services on {target}...")
+        logger.info("Scanning network services on %s", target)
 
         services = self._scan_services(target)
         security_analysis = self._analyse_service_security(services)
@@ -257,7 +262,7 @@ class NetworkAnalyser:
 
         except Exception as e:
             if self.educational_mode:
-                print(f"Debug: Error parsing line '{line}': {e}")
+                logger.debug("Error parsing line %r: %s", line, e)
 
     def _parse_address(self, addr_str: str) -> Tuple[Optional[str], Optional[int]]:
         """Parse IP:port address string"""
@@ -292,7 +297,7 @@ class NetworkAnalyser:
 
         except Exception as e:
             if self.educational_mode:
-                print(f"Debug: Error getting connections: {e}")
+                logger.debug("Error getting connections: %s", e)
 
         return connections
 

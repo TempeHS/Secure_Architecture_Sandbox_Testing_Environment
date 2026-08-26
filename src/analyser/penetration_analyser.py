@@ -20,6 +20,7 @@ Licence: MIT (Educational Use)
 """
 
 import os
+import argparse
 import subprocess
 import requests
 import time
@@ -41,13 +42,15 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 # Configure logging
 logging.basicConfig(
-    level=logging.INFO,
+    level=logging.WARNING,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
 
 # Add the src directory to the Python path
 sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from terminal_ui import TerminalUI
 
 # Import the report generator for markdown output
 try:
@@ -1933,94 +1936,258 @@ def _convert_pentest_report_for_markdown(report: PentestReport) -> Dict[str, Any
     }
 
 
-if __name__ == "__main__":
-    # Example usage
-    import sys
+class PenetrationCLI:
+    """Terminal interface for supervised penetration-testing exercises."""
 
-    def print_usage():
-        print("Usage: python penetration_analyser.py <target_url> [options]")
-        print("Options:")
-        print("  --deep          Thorough testing (takes longer)")
-        print("  --exploit       Attempt exploitation for proof-of-concept")
-        print("  --pdf           Generate PDF report (auto-named)")
-        print("  --output FILE   Save report to specific file (format detected from extension)")
-        print("  -o FILE         Short form of --output")
-        print("  --help, -h      Show this message")
-        print("")
-        print("Examples:")
-        print("  python penetration_analyser.py http://localhost:5000")
-        print("  python penetration_analyser.py http://localhost:5000 --deep --exploit")
-        print("  python penetration_analyser.py http://localhost:5000 --output pentest_report.pdf")
-        print(
-            "  python penetration_analyser.py http://localhost:5000 --deep --exploit --pdf")
+    def __init__(
+        self,
+        *,
+        tester: PenetrationTester | None = None,
+        ui: TerminalUI | None = None,
+    ) -> None:
+        self.tester = tester or PenetrationTester()
+        self.ui = ui or TerminalUI()
 
-    if '--help' in sys.argv or '-h' in sys.argv:
-        print_usage()
-    elif len(sys.argv) > 1:
-        target = sys.argv[1]
-        tester = PenetrationTester()
+    def run(self, args: argparse.Namespace) -> int:
+        """Run a penetration test and present its report."""
+        if not args.target:
+            return 1
 
-        # Determine test parameters
-        deep_test = '--deep' in sys.argv
-        exploit_mode = '--exploit' in sys.argv
+        scan_mode = "Deep" if args.deep else "Standard"
+        self.ui.header(
+            "Penetration Testing Assessment",
+            subtitle="Advanced activity - instructor supervision required.",
+            details={
+                "Target": args.target,
+                "Scan mode": scan_mode,
+                "Exploitation": "Enabled" if args.exploit else "Disabled",
+            },
+        )
+        self.ui.note(
+            "Ethical Testing Boundary",
+            [
+                "Only test the supplied local sandbox applications",
+                "Never test systems without explicit authorisation",
+                "Complete the foundation exercises before active exploitation",
+            ],
+            style="yellow",
+        )
+        if args.exploit:
+            self.ui.message(
+                "Proof-of-concept exploitation is enabled",
+                kind="warning",
+            )
 
-        # Check for output options
-        output_pdf = '--pdf' in sys.argv
-        output_file = None
+        try:
+            with self.ui.activity("Running penetration-testing phases..."):
+                report = self.tester.conduct_penetration_test(
+                    args.target,
+                    test_types=['all'],
+                    deep_test=args.deep,
+                    exploit_mode=args.exploit,
+                )
+        except Exception as error:
+            self.ui.message(
+                f"Penetration test failed: {error}",
+                kind="error",
+            )
+            return 1
 
-        # Look for --output or -o option
-        for i, arg in enumerate(sys.argv):
-            if arg in ['--output', '-o'] and i + 1 < len(sys.argv):
-                output_file = sys.argv[i + 1]
-                break
+        if args.pdf or args.output:
+            self._save_report(report, args)
 
-        report = tester.conduct_penetration_test(
-            target,
-            test_types=['all'],
-            deep_test=deep_test,
-            exploit_mode=exploit_mode
+        self._display_report(report)
+        return 0
+
+    def _save_report(
+        self,
+        report: PentestReport,
+        args: argparse.Namespace,
+    ) -> None:
+        """Save the requested report while keeping console results available."""
+        try:
+            if args.output:
+                suffix = Path(args.output).suffix.lower()
+                output_format = {
+                    '.json': 'json',
+                    '.md': 'md',
+                    '.pdf': 'pdf',
+                }.get(suffix, 'pdf')
+                saved_path = save_penetration_report(
+                    report,
+                    args.output,
+                    output_format,
+                )
+            else:
+                saved_path = save_penetration_report(report, None, 'pdf')
+
+            self.ui.message(
+                f"Report saved to: {saved_path}",
+                kind="success",
+            )
+        except Exception as error:
+            self.ui.message(
+                f"Failed to save report: {error}",
+                kind="error",
+            )
+
+    def _display_report(self, report: PentestReport) -> None:
+        """Display a concise assessment with prioritised findings."""
+        severity = report.summary['severity_distribution']
+        self.ui.section("Penetration Test Report")
+        self.ui.table(
+            title="Assessment Summary",
+            columns=(("Measure", "cyan"), ("Result", "white")),
+            rows=(
+                ("Target", report.target),
+                ("Duration", f"{report.test_duration:.1f} seconds"),
+                ("Total findings", report.summary['total_findings']),
+                ("Risk level", report.summary['risk_level']),
+                (
+                    "Overall risk score",
+                    f"{report.summary['overall_risk_score']:.1f}/100",
+                ),
+                ("Critical", severity['critical']),
+                ("High", severity['high']),
+                ("Medium", severity['medium']),
+                ("Successful exploits", report.successful_exploits),
+            ),
         )
 
-        # Save report if requested
-        if output_pdf or output_file:
-            try:
-                if output_file:
-                    # Determine format from file extension
-                    if output_file.endswith('.pdf'):
-                        saved_path = save_penetration_report(
-                            report, output_file, 'pdf')
-                    elif output_file.endswith('.md'):
-                        saved_path = save_penetration_report(
-                            report, output_file, 'md')
-                    elif output_file.endswith('.json'):
-                        saved_path = save_penetration_report(
-                            report, output_file, 'json')
-                    else:
-                        saved_path = save_penetration_report(
-                            report, output_file, 'pdf')
-                else:
-                    # Default to PDF
-                    saved_path = save_penetration_report(report, None, 'pdf')
+        if report.findings:
+            severity_rank = {
+                'critical': 0,
+                'high': 1,
+                'medium': 2,
+                'low': 3,
+                'info': 4,
+            }
+            displayed_findings = sorted(
+                report.findings,
+                key=lambda finding: severity_rank.get(
+                    finding.severity.lower(), 5
+                ),
+            )[:5]
+            self.ui.table(
+                title=f"Priority Findings ({len(displayed_findings)} shown)",
+                columns=(
+                    ("Severity", "bold red"),
+                    ("Finding", "bold"),
+                    ("Tool", "cyan"),
+                    ("Target", "magenta"),
+                ),
+                rows=(
+                    (
+                        finding.severity.upper(),
+                        finding.title,
+                        finding.tool,
+                        finding.target,
+                    )
+                    for finding in displayed_findings
+                ),
+            )
+            for finding in displayed_findings:
+                details = [
+                    f"Description: {finding.description}",
+                ]
+                if finding.exploitation_proof:
+                    details.append(
+                        f"Exploitation evidence: {finding.exploitation_proof}"
+                    )
+                self.ui.note(
+                    f"Finding Details: {finding.title}",
+                    details,
+                    style=(
+                        "red"
+                        if finding.severity in {'critical', 'high'}
+                        else "yellow"
+                    ),
+                )
+            if len(report.findings) > len(displayed_findings):
+                self.ui.message(
+                    f"{len(report.findings) - len(displayed_findings)} "
+                    "additional findings were omitted from this terminal summary"
+                )
+        else:
+            self.ui.message(
+                "No findings were produced by the completed tests",
+                kind="success",
+            )
 
-                print(f"\n📄 Report saved to: {saved_path}")
-            except Exception as e:
-                print(f"❌ Failed to save report: {e}")
+        if report.recommendations:
+            self.ui.note(
+                "Recommended Next Steps",
+                report.recommendations,
+                style="blue",
+            )
 
-        # Display summary to console
-        print(f"\nPenetration Test Report for: {target}")
-        print(f"Total findings: {report.summary['total_findings']}")
-        print(f"Risk level: {report.summary['risk_level']}")
-        print(
-            f"Critical: {report.summary['severity_distribution']['critical']}")
-        print(f"High: {report.summary['severity_distribution']['high']}")
-        print(f"Medium: {report.summary['severity_distribution']['medium']}")
 
-        for finding in report.findings[:5]:  # Show first 5 findings
-            print(f"\n[{finding.severity.upper()}] {finding.title}")
-            print(f"  Tool: {finding.tool}")
-            print(f"  Target: {finding.target}")
-            print(f"  Description: {finding.description[:100]}...")
-            if finding.exploitation_proof:
-                print(f"  Exploitation: {finding.exploitation_proof}")
-    else:
-        print_usage()
+def create_argument_parser() -> argparse.ArgumentParser:
+    """Create the command-line parser for penetration testing."""
+    parser = argparse.ArgumentParser(
+        description="Educational Penetration Testing Tool",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  python penetration_analyser.py http://localhost:5000
+  python penetration_analyser.py http://localhost:5000 --deep
+  python penetration_analyser.py http://localhost:5000 --deep --exploit
+  python penetration_analyser.py http://localhost:5000 --output report.pdf
+        """,
+    )
+    parser.add_argument(
+        'target',
+        nargs='?',
+        help='Authorised local target URL or host and port',
+    )
+    parser.add_argument(
+        '--deep',
+        action='store_true',
+        help='Run thorough testing (takes longer)',
+    )
+    parser.add_argument(
+        '--exploit',
+        action='store_true',
+        help='Attempt proof-of-concept exploitation',
+    )
+    parser.add_argument(
+        '--pdf',
+        action='store_true',
+        help='Generate an automatically named PDF report',
+    )
+    parser.add_argument(
+        '--output',
+        '-o',
+        help='Report file; format is detected from its extension',
+    )
+    parser.add_argument(
+        '--plain',
+        action='store_true',
+        help='Use simple text output without colours or tables',
+    )
+    parser.add_argument(
+        '--verbose',
+        '-v',
+        action='store_true',
+        help='Show detailed diagnostic logging',
+    )
+    return parser
+
+
+def main() -> int:
+    """Run the penetration-testing command-line interface."""
+    parser = create_argument_parser()
+    args = parser.parse_args()
+    if not args.target:
+        parser.print_help()
+        return 0
+
+    if args.verbose:
+        logger.setLevel(logging.DEBUG)
+
+    cli = PenetrationCLI(ui=TerminalUI(plain=args.plain))
+    return cli.run(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

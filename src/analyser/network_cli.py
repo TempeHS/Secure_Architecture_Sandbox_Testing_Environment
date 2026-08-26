@@ -23,12 +23,15 @@ import argparse
 import sys
 import os
 import json
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any, Optional
 
 # Add the src directory to the Python path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+
+from terminal_ui import TerminalUI
 
 # Import the report generator for markdown output
 try:
@@ -64,14 +67,17 @@ class NetworkCLI:
     comprehensive reporting and threat detection capabilities.
     """
 
-    def __init__(self):
+    def __init__(self, ui: TerminalUI | None = None):
         """Initialize the network analysis CLI"""
         self.vuln_db = VulnerabilityDatabase()
+        self.ui = ui or TerminalUI()
 
     def run(self) -> int:
         """Main CLI execution method"""
         parser = self._create_argument_parser()
         args = parser.parse_args()
+        if args.plain:
+            self.ui = TerminalUI(plain=True)
 
         # Run health check if available and not skipped
         if (HEALTH_CHECK_AVAILABLE and
@@ -82,7 +88,8 @@ class NetworkCLI:
             ensure_apps_running(
                 target=None,
                 demo_apps=demo_apps,
-                verbose=verbose
+                verbose=verbose,
+                ui=self.ui,
             )
 
         try:
@@ -102,10 +109,10 @@ class NetworkCLI:
                 return 1
 
         except KeyboardInterrupt:
-            print("\n\n⚠️  Analysis interrupted by user")
+            self.ui.message("Analysis interrupted by user", kind="warning")
             return 1
         except Exception as e:
-            print(f"\n❌ Error during analysis: {str(e)}")
+            self.ui.message(f"Error during analysis: {e}", kind="error")
             if args.verbose:
                 import traceback
                 traceback.print_exc()
@@ -223,6 +230,11 @@ Output Options:
             action='store_true',
             help='Enable verbose output for debugging'
         )
+        parser.add_argument(
+            '--plain',
+            action='store_true',
+            help='Use simple text output without colours or tables'
+        )
 
         # Add health check arguments if available
         if HEALTH_CHECK_AVAILABLE:
@@ -233,8 +245,11 @@ Output Options:
     def _handle_connection_monitoring(self, args) -> int:
         """Handle active connection monitoring"""
         if not args.quiet:
-            print("🌐 NETWORK CONNECTION MONITORING")
-            print("=" * 60)
+            self.ui.header(
+                "Network Connection Monitoring",
+                subtitle="Reviewing active connections for suspicious activity.",
+                details={"Interface": args.interface},
+            )
 
         analyser = NetworkAnalyser(
             interface=args.interface,
@@ -242,7 +257,8 @@ Output Options:
         )
 
         # Monitor active connections
-        results = analyser.monitor_active_connections()
+        with self._activity(args, "Inspecting active connections..."):
+            results = analyser.monitor_active_connections()
 
         # Generate and save report
         report_path = self._generate_report(
@@ -252,7 +268,9 @@ Output Options:
         self._display_connection_results(results, args)
 
         if not args.quiet and report_path:
-            print(f"\n📄 Report saved to: {report_path}")
+            self.ui.message(
+                f"Report saved to: {report_path}", kind="success"
+            )
 
         return 0
 
@@ -261,9 +279,11 @@ Output Options:
         target = args.scan_services
 
         if not args.quiet:
-            print("🔍 NETWORK SERVICE SCANNING")
-            print("=" * 60)
-            print(f"Target: {target}")
+            self.ui.header(
+                "Network Service Scanning",
+                subtitle="Checking which common services accept connections.",
+                details={"Target": target},
+            )
 
         analyser = NetworkAnalyser(
             interface=args.interface,
@@ -271,7 +291,8 @@ Output Options:
         )
 
         # Scan network services
-        results = analyser.scan_network_services(target)
+        with self._activity(args, "Scanning network services..."):
+            results = analyser.scan_network_services(target)
 
         # Generate and save report
         report_path = self._generate_report(results, args, "service_scan")
@@ -280,18 +301,26 @@ Output Options:
         self._display_service_results(results, args)
 
         if not args.quiet and report_path:
-            print(f"\n📄 Report saved to: {report_path}")
+            self.ui.message(
+                f"Report saved to: {report_path}", kind="success"
+            )
 
         return 0
 
     def _handle_traffic_capture(self, args) -> int:
         """Handle network traffic capture and analysis"""
         if not args.quiet:
-            print("📡 NETWORK TRAFFIC CAPTURE & ANALYSIS")
-            print("=" * 60)
-            print(f"Duration: {args.duration} seconds")
+            details = {
+                "Duration": f"{args.duration} seconds",
+                "Interface": args.interface,
+            }
             if args.filter:
-                print(f"Filter: {args.filter}")
+                details["Filter"] = args.filter
+            self.ui.header(
+                "Network Traffic Capture and Analysis",
+                subtitle="Observing traffic patterns and potential threats.",
+                details=details,
+            )
 
         analyser = NetworkAnalyser(
             interface=args.interface,
@@ -299,7 +328,12 @@ Output Options:
         )
 
         # Capture and analyse traffic
-        results = analyser.start_packet_capture(args.duration, args.filter)
+        with self._activity(
+            args, f"Capturing traffic for {args.duration} seconds..."
+        ):
+            results = analyser.start_packet_capture(
+                args.duration, args.filter
+            )
 
         # Generate and save report
         report_path = self._generate_report(results, args, "traffic_capture")
@@ -308,16 +342,23 @@ Output Options:
         self._display_traffic_results(results, args)
 
         if not args.quiet and report_path:
-            print(f"\n📄 Report saved to: {report_path}")
+            self.ui.message(
+                f"Report saved to: {report_path}", kind="success"
+            )
 
         return 0
 
     def _handle_dns_analysis(self, args) -> int:
         """Handle DNS traffic analysis"""
         if not args.quiet:
-            print("🔍 DNS TRAFFIC ANALYSIS")
-            print("=" * 60)
-            print(f"Duration: {args.duration} seconds")
+            self.ui.header(
+                "DNS Traffic Analysis",
+                subtitle="Reviewing domain-name queries for suspicious patterns.",
+                details={
+                    "Duration": f"{args.duration} seconds",
+                    "Interface": args.interface,
+                },
+            )
 
         analyser = NetworkAnalyser(
             interface=args.interface,
@@ -325,7 +366,10 @@ Output Options:
         )
 
         # Analyse DNS traffic
-        results = analyser.analyse_dns_traffic(args.duration)
+        with self._activity(
+            args, f"Analysing DNS traffic for {args.duration} seconds..."
+        ):
+            results = analyser.analyse_dns_traffic(args.duration)
 
         # Generate and save report
         report_path = self._generate_report(results, args, "dns_analysis")
@@ -334,18 +378,23 @@ Output Options:
         self._display_dns_results(results, args)
 
         if not args.quiet and report_path:
-            print(f"\n📄 Report saved to: {report_path}")
+            self.ui.message(
+                f"Report saved to: {report_path}", kind="success"
+            )
 
         return 0
 
     def _handle_demo_mode(self, args) -> int:
         """Handle demonstration mode with sample data"""
         if not args.quiet:
-            print("🎓 NETWORK ANALYSIS DEMONSTRATION")
-            print("=" * 60)
+            self.ui.header(
+                "Network Analysis Demonstration",
+                subtitle="Exploring network-security concepts with local data.",
+            )
 
         # Run all analysis types with demo data
-        results = self._run_demo_analysis(args)
+        with self._activity(args, "Running network demonstration..."):
+            results = self._run_demo_analysis(args)
 
         # Generate and save report
         report_path = self._generate_report(results, args, "network_demo")
@@ -354,9 +403,17 @@ Output Options:
         self._display_demo_results(results, args)
 
         if not args.quiet and report_path:
-            print(f"\n📄 Report saved to: {report_path}")
+            self.ui.message(
+                f"Report saved to: {report_path}", kind="success"
+            )
 
         return 0
+
+    def _activity(self, args, description: str):
+        """Return progress feedback unless quiet mode suppresses output."""
+        if args.quiet:
+            return nullcontext()
+        return self.ui.activity(description)
 
     def _run_demo_analysis(self, args) -> Dict[str, Any]:
         """Run demonstration analysis with sample data"""
@@ -383,22 +440,36 @@ Output Options:
         suspicious = results.get('suspicious_connections', [])
         findings = results.get('findings', [])
 
-        print(f"\n📊 CONNECTION ANALYSIS SUMMARY")
-        print("-" * 40)
-        print(f"Total Active Connections: {len(connections)}")
-        print(f"Suspicious Connections: {len(suspicious)}")
-        print(f"Security Findings: {len(findings)}")
+        self.ui.table(
+            title="Connection Analysis Summary",
+            columns=(("Measure", "cyan"), ("Count", "white")),
+            rows=(
+                ("Total active connections", len(connections)),
+                ("Suspicious connections", len(suspicious)),
+                ("Security findings", len(findings)),
+            ),
+        )
 
         if suspicious:
-            print(f"\n🚨 SUSPICIOUS CONNECTIONS ({len(suspicious)})")
-            print("-" * 40)
-            for i, conn in enumerate(suspicious[:5], 1):
-                print(f"{i}. {conn.get('protocol', 'Unknown')} "
-                      f"{conn.get('local_address', 'Unknown')} -> "
-                      f"{conn.get('remote_address', 'Unknown')}")
-                print(f"   Reason: {conn.get('reason', 'Unknown')}")
-                print(f"   Risk: {conn.get('risk_level', 'Unknown')}")
-                print()
+            self.ui.table(
+                title=f"Suspicious Connections ({len(suspicious)})",
+                columns=(
+                    ("Protocol", "cyan"),
+                    ("Connection", "white"),
+                    ("Reason", "yellow"),
+                    ("Risk", "bold red"),
+                ),
+                rows=(
+                    (
+                        conn.get('protocol', 'Unknown'),
+                        f"{conn.get('local_address', 'Unknown')} -> "
+                        f"{conn.get('remote_address', 'Unknown')}",
+                        conn.get('reason', 'Unknown'),
+                        conn.get('risk_level', 'Unknown'),
+                    )
+                    for conn in suspicious[:5]
+                ),
+            )
 
         if findings:
             self._display_findings(findings, args)
@@ -417,27 +488,52 @@ Output Options:
         analysis = results.get('security_analysis', {})
         findings = results.get('findings', [])
 
-        print(f"\n📊 SERVICE SCAN SUMMARY")
-        print("-" * 40)
-        print(f"Target: {results.get('target', 'Unknown')}")
-        print(f"Services Discovered: {len(services)}")
-        print(f"Security Score: {analysis.get('security_score', 0)}/100")
+        self.ui.table(
+            title="Service Scan Summary",
+            columns=(("Measure", "cyan"), ("Result", "white")),
+            rows=(
+                ("Target", results.get('target', 'Unknown')),
+                ("Services discovered", len(services)),
+                (
+                    "Security score",
+                    f"{analysis.get('security_score', 0)}/100",
+                ),
+            ),
+        )
 
         if not services:
-            print("\n⚠️  No services were reachable on this target.")
-            print("A high score here does NOT mean the target is secure - it "
-                  "means nothing answered.")
-            print(f"Check the target is running and the hostname/IP is "
-                  f"correct.")
+            self.ui.message(
+                "No services were reachable on this target", kind="warning"
+            )
+            self.ui.note(
+                "How to Interpret This Result",
+                [
+                    "A high score does not prove that the target is secure",
+                    "Nothing answered on the tested ports",
+                    "Check that the target and hostname or IP address are correct",
+                ],
+                style="yellow",
+            )
 
         if services:
-            print(f"\n🔍 DISCOVERED SERVICES ({len(services)})")
-            print("-" * 40)
-            for service in services:
-                print(f"Port {service['port']}: {service['service']}")
-                print(f"  Description: {service['description']}")
-                print(f"  Security Note: {service['security_concern']}")
-                print()
+            self.ui.table(
+                title=f"Discovered Services ({len(services)})",
+                columns=(
+                    ("Port", "cyan"),
+                    ("Service", "bold"),
+                    ("Description", "white"),
+                    ("Security note", "yellow"),
+                ),
+                rows=(
+                    (
+                        service['port'],
+                        service['service'],
+                        service['description'],
+                        service['security_concern'],
+                    )
+                    for service in services
+                ),
+            )
 
         if findings:
             self._display_findings(findings, args)
@@ -448,28 +544,38 @@ Output Options:
             return
 
         if not results.get('success', True):
-            print(
-                f"\n❌ Traffic capture failed: {results.get('error', 'Unknown error')}")
+            self.ui.message(
+                "Traffic capture failed: "
+                f"{results.get('error', 'Unknown error')}",
+                kind="error",
+            )
             return
 
         summary = results.get('summary', {})
         findings = results.get('findings', [])
 
-        print(f"\n📊 TRAFFIC ANALYSIS SUMMARY")
-        print("-" * 40)
-        print(
-            f"Analysis Duration: {results.get('analysis_duration', 0):.1f} seconds")
-        print(f"Packets Analysed: {results.get('packet_count', 0)}")
-        print(f"Unique IP Addresses: {results.get('unique_ips', 0)}")
-        print(f"Security Findings: {summary.get('total_findings', 0)}")
+        self.ui.table(
+            title="Traffic Analysis Summary",
+            columns=(("Measure", "cyan"), ("Result", "white")),
+            rows=(
+                (
+                    "Analysis duration",
+                    f"{results.get('analysis_duration', 0):.1f} seconds",
+                ),
+                ("Packets analysed", results.get('packet_count', 0)),
+                ("Unique IP addresses", results.get('unique_ips', 0)),
+                ("Security findings", summary.get('total_findings', 0)),
+            ),
+        )
 
         # Protocol breakdown
         protocols = results.get('protocol_breakdown', {})
         if protocols:
-            print(f"\n📈 PROTOCOL BREAKDOWN")
-            print("-" * 40)
-            for protocol, count in protocols.items():
-                print(f"{protocol}: {count}")
+            self.ui.table(
+                title="Protocol Breakdown",
+                columns=(("Protocol", "cyan"), ("Packets", "white")),
+                rows=protocols.items(),
+            )
 
         if findings:
             self._display_findings(findings, args)
@@ -483,19 +589,32 @@ Output Options:
         suspicious_queries = dns_analysis.get('suspicious_queries', [])
         findings = results.get('findings', [])
 
-        print(f"\n📊 DNS ANALYSIS SUMMARY")
-        print("-" * 40)
-        print(f"Total DNS Queries: {dns_analysis.get('total_queries', 0)}")
-        print(f"Suspicious Queries: {len(suspicious_queries)}")
+        self.ui.table(
+            title="DNS Analysis Summary",
+            columns=(("Measure", "cyan"), ("Count", "white")),
+            rows=(
+                ("Total DNS queries", dns_analysis.get('total_queries', 0)),
+                ("Suspicious queries", len(suspicious_queries)),
+            ),
+        )
 
         if suspicious_queries:
-            print(f"\n🚨 SUSPICIOUS DNS QUERIES ({len(suspicious_queries)})")
-            print("-" * 40)
-            for query in suspicious_queries[:5]:
-                print(f"Domain: {query['domain']}")
-                print(f"Reason: {query['reason']}")
-                print(f"Risk Level: {query['risk_level']}")
-                print()
+            self.ui.table(
+                title=f"Suspicious DNS Queries ({len(suspicious_queries)})",
+                columns=(
+                    ("Domain", "cyan"),
+                    ("Reason", "yellow"),
+                    ("Risk", "bold red"),
+                ),
+                rows=(
+                    (
+                        query['domain'],
+                        query['reason'],
+                        query['risk_level'],
+                    )
+                    for query in suspicious_queries[:5]
+                ),
+            )
 
         if findings:
             self._display_findings(findings, args)
@@ -505,19 +624,18 @@ Output Options:
         if args.quiet:
             return
 
-        print("\n🎓 EDUCATIONAL NETWORK ANALYSIS DEMONSTRATION")
-        print("=" * 60)
+        self.ui.section("Educational Network Analysis Demonstration")
 
         # Display connection monitoring demo
         conn_results = results.get('connection_monitoring', {})
         if conn_results:
-            print("\n1. CONNECTION MONITORING ANALYSIS")
+            self.ui.section("1. Connection Monitoring Analysis")
             self._display_connection_results(conn_results, args)
 
         # Display service scanning demo
         service_results = results.get('service_scanning', {})
         if service_results:
-            print("\n2. NETWORK SERVICE SCANNING")
+            self.ui.section("2. Network Service Scanning")
             self._display_service_results(service_results, args)
 
         # Display educational insights
@@ -535,61 +653,58 @@ Output Options:
         medium = [f for f in findings if f.get('severity') == 'medium']
         low = [f for f in findings if f.get('severity') == 'low']
 
-        print(f"\n🔍 SECURITY FINDINGS ({len(findings)} total)")
-        print("-" * 40)
+        displayed_groups = [
+            ("High", high),
+            ("Medium", medium),
+        ]
+        if args.verbose:
+            displayed_groups.append(("Low", low))
 
-        # Display high severity findings
-        if high:
-            print(f"\n🚨 HIGH SEVERITY ({len(high)} findings)")
-            for i, finding in enumerate(high, 1):
-                print(f"\n{i}. {finding.get('title', 'Unknown Issue')}")
-                print(
-                    f"   Description: {finding.get('description', 'No description')}")
-                if args.educational and finding.get('educational_note'):
-                    print(
-                        f"   📚 Educational Note: {finding['educational_note']}")
-
-        # Display medium severity findings
-        if medium:
-            print(f"\n🟡 MEDIUM SEVERITY ({len(medium)} findings)")
-            for i, finding in enumerate(medium, 1):
-                print(f"\n{i}. {finding.get('title', 'Unknown Issue')}")
-                print(
-                    f"   Description: {finding.get('description', 'No description')}")
-                if args.educational and finding.get('educational_note'):
-                    print(
-                        f"   📚 Educational Note: {finding['educational_note']}")
-
-        # Display low severity findings
-        if low and args.verbose:
-            print(f"\n🔵 LOW SEVERITY ({len(low)} findings)")
-            for i, finding in enumerate(low, 1):
-                print(f"\n{i}. {finding.get('title', 'Unknown Issue')}")
-                print(
-                    f"   Description: {finding.get('description', 'No description')}")
+        self.ui.section(f"Security Findings ({len(findings)} total)")
+        for severity, severity_findings in displayed_groups:
+            if not severity_findings:
+                continue
+            self.ui.table(
+                title=f"{severity} Severity ({len(severity_findings)} findings)",
+                columns=(("Finding", "bold"), ("Description", "white")),
+                rows=(
+                    (
+                        finding.get('title', 'Unknown Issue'),
+                        finding.get('description', 'No description'),
+                    )
+                    for finding in severity_findings
+                ),
+            )
+            if args.educational:
+                for finding in severity_findings:
+                    note = finding.get('educational_note')
+                    if note:
+                        self.ui.note(
+                            "Educational Note: "
+                            f"{finding.get('title', 'Unknown Issue')}",
+                            [note],
+                            style="blue",
+                        )
 
     def _display_educational_insights(self, insights: Dict[str, Any]) -> None:
         """Display educational insights about network security"""
-        print(f"\n🎓 EDUCATIONAL INSIGHTS")
-        print("=" * 60)
+        self.ui.section("🎓 EDUCATIONAL INSIGHTS")
 
         concepts = insights.get('network_security_concepts', [])
         if concepts:
-            print(f"\n📚 Network Security Concepts:")
-            for i, concept in enumerate(concepts, 1):
-                print(f"  {i}. {concept}")
+            self.ui.note("Network Security Concepts", concepts)
 
         practices = insights.get('monitoring_best_practices', [])
         if practices:
-            print(f"\n🛡️  Monitoring Best Practices:")
-            for i, practice in enumerate(practices, 1):
-                print(f"  {i}. {practice}")
+            self.ui.note("Monitoring Best Practices", practices)
 
         indicators = insights.get('threat_indicators', [])
         if indicators:
-            print(f"\n🚨 Threat Indicators to Watch For:")
-            for i, indicator in enumerate(indicators, 1):
-                print(f"  {i}. {indicator}")
+            self.ui.note(
+                "Threat Indicators to Watch For",
+                indicators,
+                style="yellow",
+            )
 
     def _generate_report(self, results: Dict[str, Any], args, analysis_type: str) -> Optional[str]:
         """Generate and save analysis report with support for multiple formats"""
@@ -614,7 +729,9 @@ Output Options:
             with open(json_path, 'w') as f:
                 json.dump(results, f, indent=2, default=str)
             if not args.quiet:
-                print(f"📄 JSON report saved to: {json_path}")
+                self.ui.message(
+                    f"JSON report saved to: {json_path}", kind="success"
+                )
 
             # Generate markdown
             if MARKDOWN_AVAILABLE:
@@ -626,20 +743,29 @@ Output Options:
                         output_file=os.path.basename(md_path)
                     )
                     if not args.quiet:
-                        print(f"📄 Markdown report saved to: {md_path}")
+                        self.ui.message(
+                            f"Markdown report saved to: {md_path}",
+                            kind="success",
+                        )
                     return md_path
                 except Exception as e:
                     if not args.quiet:
-                        print(f"❌ Markdown generation failed: {e}")
+                        self.ui.message(
+                            f"Markdown generation failed: {e}", kind="error"
+                        )
                     return json_path
             else:
                 if not args.quiet:
-                    print("❌ Markdown generation not available")
+                    self.ui.message(
+                        "Markdown generation not available", kind="error"
+                    )
                 return json_path
 
         except Exception as e:
             if not args.quiet:
-                print(f"Warning: Could not save reports: {e}")
+                self.ui.message(
+                    f"Could not save reports: {e}", kind="warning"
+                )
             return None
 
     def _save_pdf_report(self, results: Dict[str, Any], args, analysis_type: str) -> Optional[str]:
@@ -656,7 +782,9 @@ Output Options:
             with open(json_path, 'w') as f:
                 json.dump(results, f, indent=2, default=str)
             if not args.quiet:
-                print(f"📄 JSON report saved to: {json_path}")
+                self.ui.message(
+                    f"JSON report saved to: {json_path}", kind="success"
+                )
 
             # Generate markdown
             if MARKDOWN_AVAILABLE:
@@ -675,7 +803,10 @@ Output Options:
                         shutil.move(md_full_path, md_path)
 
                     if not args.quiet:
-                        print(f"📄 Markdown report saved to: {md_path}")
+                        self.ui.message(
+                            f"Markdown report saved to: {md_path}",
+                            kind="success",
+                        )
 
                     # Convert to PDF
                     if PDF_AVAILABLE:
@@ -688,29 +819,43 @@ Output Options:
                                 output_file=Path(pdf_path)
                             )
                             if not args.quiet:
-                                print(f"📄 PDF report saved to: {pdf_path}")
+                                self.ui.message(
+                                    f"PDF report saved to: {pdf_path}",
+                                    kind="success",
+                                )
                             return pdf_path
                         except Exception as e:
                             if not args.quiet:
-                                print(f"❌ PDF conversion failed: {e}")
+                                self.ui.message(
+                                    f"PDF conversion failed: {e}",
+                                    kind="error",
+                                )
                             return md_path
                     else:
                         if not args.quiet:
-                            print("❌ PDF conversion not available")
+                            self.ui.message(
+                                "PDF conversion not available", kind="error"
+                            )
                         return md_path
 
                 except Exception as e:
                     if not args.quiet:
-                        print(f"❌ Markdown generation failed: {e}")
+                        self.ui.message(
+                            f"Markdown generation failed: {e}", kind="error"
+                        )
                     return json_path
             else:
                 if not args.quiet:
-                    print("❌ Markdown generation not available")
+                    self.ui.message(
+                        "Markdown generation not available", kind="error"
+                    )
                 return json_path
 
         except Exception as e:
             if not args.quiet:
-                print(f"Warning: Could not save reports: {e}")
+                self.ui.message(
+                    f"Could not save reports: {e}", kind="warning"
+                )
             return None
 
     def _save_json_report(self, results: Dict[str, Any], args, analysis_type: str) -> Optional[str]:
@@ -724,7 +869,9 @@ Output Options:
             return output_path
         except Exception as e:
             if not args.quiet:
-                print(f"Warning: Could not save JSON report: {e}")
+                self.ui.message(
+                    f"Could not save JSON report: {e}", kind="warning"
+                )
             return None
 
     def _save_text_report(self, results: Dict[str, Any], args, analysis_type: str) -> Optional[str]:
@@ -738,7 +885,9 @@ Output Options:
             return output_path
         except Exception as e:
             if not args.quiet:
-                print(f"Warning: Could not save text report: {e}")
+                self.ui.message(
+                    f"Could not save text report: {e}", kind="warning"
+                )
             return None
 
     def _format_text_report(self, results: Dict[str, Any], args, analysis_type: str) -> str:

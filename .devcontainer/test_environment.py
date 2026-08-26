@@ -3,50 +3,47 @@
 Comprehensive test script to verify all security tools and environment setup
 for the Secure Architecture Sandbox Testing Environment project.
 """
-import subprocess
-import sys
+import argparse
 import os
 import importlib.util
+import subprocess
+import sys
 from pathlib import Path
 
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+SRC_DIR = PROJECT_ROOT / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
 
-class Colors:
-    """ANSI colour codes for coloured output"""
-    GREEN = '\033[92m'
-    RED = '\033[91m'
-    YELLOW = '\033[93m'
-    BLUE = '\033[94m'
-    MAGENTA = '\033[95m'
-    CYAN = '\033[96m'
-    BOLD = '\033[1m'
-    END = '\033[0m'
+from terminal_ui import TerminalUI
+
+
+ui = TerminalUI()
 
 
 def print_header(text):
     """Print a formatted header"""
-    print(f"\n{Colors.BOLD}{Colors.BLUE}{'='*60}{Colors.END}")
-    print(f"{Colors.BOLD}{Colors.BLUE}{text.center(60)}{Colors.END}")
-    print(f"{Colors.BOLD}{Colors.BLUE}{'='*60}{Colors.END}\n")
+    ui.section(text)
 
 
 def print_success(text):
     """Print success message"""
-    print(f"{Colors.GREEN}✅ {text}{Colors.END}")
+    ui.message(text, kind="success")
 
 
 def print_error(text):
     """Print error message"""
-    print(f"{Colors.RED}❌ {text}{Colors.END}")
+    ui.message(text, kind="error")
 
 
 def print_warning(text):
     """Print warning message"""
-    print(f"{Colors.YELLOW}⚠️  {text}{Colors.END}")
+    ui.message(text, kind="warning")
 
 
 def print_info(text):
     """Print info message"""
-    print(f"{Colors.CYAN}ℹ️  {text}{Colors.END}")
+    ui.message(text, kind="info")
 
 
 def test_command_tool(tool_name, command, expected_in_output=None, allow_nonzero_returncode=False):
@@ -165,7 +162,7 @@ def test_security_tools():
         if test_command_tool(tool_name, command, expected, allow_nonzero):
             passed += 1
 
-    print(f"\n{Colors.BOLD}Security Tools: {passed}/{total} available{Colors.END}")
+    ui.message(f"Security tools: {passed}/{total} available", kind="info")
     return passed >= total - 1  # Allow one tool to fail
 
 
@@ -197,7 +194,7 @@ def test_python_tools():
         if test_python_package(package_name, import_name):
             passed += 1
 
-    print(f"\n{Colors.BOLD}Python Packages: {passed}/{total} available{Colors.END}")
+    ui.message(f"Python packages: {passed}/{total} available", kind="info")
     return passed >= total - 2  # Allow two packages to fail
 
 
@@ -222,7 +219,7 @@ def test_system_tools():
         if test_command_tool(tool_name, command, expected):
             passed += 1
 
-    print(f"\n{Colors.BOLD}System Tools: {passed}/{total} available{Colors.END}")
+    ui.message(f"System tools: {passed}/{total} available", kind="info")
     return passed >= total - 2  # Allow two tools to fail
 
 
@@ -331,26 +328,57 @@ def run_comprehensive_test():
         else:
             print_error(f"{test_name}: FAILED")
 
-    print(f"\n{Colors.BOLD}{Colors.MAGENTA}Overall Result: {passed_tests}/{total_tests} tests passed{Colors.END}")
+    ui.table(
+        title="Environment readiness",
+        columns=[("Check", "cyan"), ("Result", "bold")],
+        rows=[
+            (test_name, "Passed" if passed else "Failed")
+            for test_name, passed in results
+        ],
+    )
+    ui.message(
+        f"Overall result: {passed_tests}/{total_tests} tests passed",
+        kind="info",
+    )
 
     if passed_tests == total_tests:
-        print(f"\n{Colors.GREEN}{Colors.BOLD}🎉 All tests passed! Your cybersecurity sandbox is ready for use!{Colors.END}")
+        ui.message(
+            "All tests passed. Your cybersecurity sandbox is ready for use.",
+            kind="success",
+        )
         return 0
     elif passed_tests >= total_tests - 2:
-        print(f"\n{Colors.YELLOW}{Colors.BOLD}✅ Most tests passed! The environment should work for basic educational use.{Colors.END}")
+        ui.message(
+            "Most tests passed. The environment should work for basic educational use.",
+            kind="warning",
+        )
         return 0
     else:
-        print(f"\n{Colors.RED}{Colors.BOLD}❌ Several tests failed. Please check the setup and try again.{Colors.END}")
+        ui.message(
+            "Several tests failed. Please check the setup and try again.",
+            kind="error",
+        )
         return 1
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(
+        description="Verify the cybersecurity sandbox environment."
+    )
+    parser.add_argument(
+        "--plain",
+        action="store_true",
+        help="Use plain text output without colours or table borders.",
+    )
+    args = parser.parse_args()
+    ui = TerminalUI(plain=args.plain)
+
     try:
         exit_code = run_comprehensive_test()
         sys.exit(exit_code)
     except KeyboardInterrupt:
-        print(f"\n{Colors.YELLOW}Test interrupted by user{Colors.END}")
+        ui.message("Test interrupted by user", kind="warning")
         sys.exit(1)
     except Exception as e:
-        print(f"\n{Colors.RED}Unexpected error: {str(e)}{Colors.END}")
+        ui.message(f"Unexpected error: {str(e)}", kind="error")
         sys.exit(1)

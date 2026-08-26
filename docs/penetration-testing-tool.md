@@ -25,6 +25,21 @@ penetration_analyser.py
 pentest_cli.py              # Command-line interface with educational features
 ```
 
+### Command-Line Interface
+
+```bash
+# Safe assessment without exploitation
+python src/analyser/pentest_cli.py http://localhost:5000 --educational
+
+# Use simple text without colours or table borders
+python src/analyser/pentest_cli.py \
+  http://localhost:5000 --educational --plain
+```
+
+The CLI displays the selected phases, available tools, prioritised findings and
+learning recommendations. Exploitation mode retains an explicit confirmation
+unless `--force` is supplied for an instructor-controlled automated workflow.
+
 ### Key Modules
 
 #### 1. **Reconnaissance Engine**

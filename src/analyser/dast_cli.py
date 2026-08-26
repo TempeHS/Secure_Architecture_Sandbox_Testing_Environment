@@ -43,6 +43,8 @@ from typing import List, Dict, Any
 # Add the src directory to the Python path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from terminal_ui import TerminalUI
+
 # Import the report generator for markdown output
 try:
     from reporter.report_generator import MarkdownReportGenerator
@@ -72,8 +74,9 @@ except ImportError:
 class DASTCLI:
     """Command-line interface for dynamic application security testing"""
 
-    def __init__(self):
+    def __init__(self, ui: TerminalUI | None = None):
         self.analyser = DynamicAnalyser()
+        self.ui = ui or TerminalUI()
 
     def run_analysis(self, args) -> None:
         """Execute dynamic analysis based on command-line arguments"""
@@ -85,7 +88,8 @@ class DASTCLI:
                 target=args.target_url if not args.demo_apps else None,
                 demo_apps=args.demo_apps,
                 force_check=True,
-                verbose=health_verbose
+                verbose=health_verbose,
+                ui=self.ui,
             )
 
         if args.demo_apps:
@@ -93,15 +97,20 @@ class DASTCLI:
             return
 
         if not args.target_url:
-            print("Error: Target URL is required unless using --demo-apps")
-            print("Example: python dast_cli.py http://localhost:5000")
+            self.ui.message(
+                "Target URL is required unless using --demo-apps",
+                kind="error",
+            )
+            self.ui.message(
+                "Example: python dast_cli.py http://localhost:5000"
+            )
             sys.exit(1)
 
         # Validate URL format
         if not args.target_url.startswith(('http://', 'https://')):
             error_msg = ("Error: Target must be a valid URL starting with "
                          "http:// or https://")
-            print(error_msg)
+            self.ui.message(error_msg, kind="error")
             sys.exit(1)
 
         try:
@@ -109,34 +118,52 @@ class DASTCLI:
             deep_scan = args.deep_scan and not args.quick
             tools = args.tools if args.tools else None
 
-            print(
-                f"🌐 Starting dynamic security analysis of: {args.target_url}")
+            scan_mode = "Deep" if deep_scan else (
+                "Quick" if args.quick else "Standard"
+            )
+            self.ui.header(
+                "Dynamic Security Analysis",
+                subtitle="Testing the behaviour of a running application.",
+                details={
+                    "Target": args.target_url,
+                    "Scan mode": scan_mode,
+                    "Tools": ", ".join(tools) if tools else "Automatic",
+                },
+            )
             if deep_scan:
-                print("🔍 Deep scan mode enabled - this may take several minutes")
+                self.ui.message(
+                    "Deep scan mode may take several minutes",
+                    kind="warning",
+                )
             elif args.quick:
-                print("⚡ Quick scan mode - basic vulnerability checks only")
-
-            if tools:
-                print(f"🛠️  Using tools: {', '.join(tools)}")
+                self.ui.message(
+                    "Quick scan mode runs basic vulnerability checks only"
+                )
 
             # Run dynamic analysis
-            report = self.analyser.analyse_application(
-                args.target_url,
-                tools=tools,
-                deep_scan=deep_scan
-            )
+            with self.ui.activity("Running dynamic security tests..."):
+                report = self.analyser.analyse_application(
+                    args.target_url,
+                    tools=tools,
+                    deep_scan=deep_scan
+                )
 
             # Save report if requested
             if args.output:
                 output_path = self._resolve_output_path(args.output, 'dast')
                 self._save_report(report, output_path, args.format)
-                print(f"📄 Report saved to: {output_path}")
+                self.ui.message(
+                    f"Report saved to: {output_path}", kind="success"
+                )
             else:
                 # Auto-save with timestamp if no output specified
                 auto_output_path = self._generate_auto_output_path(
                     'dast', args.format)
                 self._save_report(report, auto_output_path, args.format)
-                print(f"📄 Report auto-saved to: {auto_output_path}")
+                self.ui.message(
+                    f"Report auto-saved to: {auto_output_path}",
+                    kind="success",
+                )
 
             # Display results
             self._display_report(report, args.educational, args.verbose)
@@ -145,7 +172,7 @@ class DASTCLI:
                 sys.exit(2)
 
         except Exception as e:
-            print(f"❌ Dynamic analysis failed: {str(e)}")
+            self.ui.message(f"Dynamic analysis failed: {e}", kind="error")
             if args.verbose:
                 import traceback
                 traceback.print_exc()
@@ -153,57 +180,92 @@ class DASTCLI:
 
     def _analyse_demo_applications(self, args) -> None:
         """Analyse all demo applications (must be running)"""
-        print("🎯 Scanning all demo applications...")
-        print("📝 Note: Applications must be running for dynamic analysis")
-        print("   Start with: cd docker && docker-compose up -d")
+        self.ui.header(
+            "Demo Application Analysis",
+            subtitle="Scanning all running teaching applications.",
+        )
+        self.ui.note(
+            "Before You Start",
+            [
+                "Applications must be running for dynamic analysis",
+                "Start them with: cd docker && docker-compose up -d",
+            ],
+            style="yellow",
+        )
 
         try:
-            results = analyse_demo_applications_dynamic(args.educational)
+            with self.ui.activity("Scanning demo applications..."):
+                results = analyse_demo_applications_dynamic(args.educational)
 
             if not results:
-                print("❌ No demo applications were accessible for scanning")
-                print("💡 Make sure the applications are running:")
-                print("   - Flask App: http://localhost:5000")
-                print("   - PWA App: http://localhost:9090")
+                self.ui.message(
+                    "No demo applications were accessible for scanning",
+                    kind="error",
+                )
+                self.ui.note(
+                    "Suggested Next Steps",
+                    [
+                        "Check the PWA at http://localhost:5000",
+                        "Check the Flask app at http://localhost:9090",
+                    ],
+                    style="yellow",
+                )
                 return
 
             # Display summary for each app
             total_findings = 0
             for app_name, report in results.items():
-                print(f"\n🔍 Application: {app_name}")
-                print(f"   Target: {report.target_url}")
-                print(f"   Duration: {report.scan_duration:.1f}s")
-                print(f"   Findings: {len(report.findings)}")
-                print(f"   Requests: {report.total_requests}")
+                self.ui.table(
+                    title=f"Application: {app_name}",
+                    columns=(("Item", "cyan"), ("Value", "white")),
+                    rows=(
+                        ("Target", report.target_url),
+                        ("Duration", f"{report.scan_duration:.1f}s"),
+                        ("Findings", len(report.findings)),
+                        ("Requests", report.total_requests),
+                    ),
+                )
 
                 severity_summary = report.summary.get(
                     'severity_distribution', {})
                 if any(severity_summary.values()):
-                    print(f"   Severity breakdown:")
-                    for severity, count in severity_summary.items():
-                        if count > 0:
-                            print(f"     {severity.capitalize()}: {count}")
+                    self.ui.table(
+                        title="Severity Breakdown",
+                        columns=(("Severity", "bold"), ("Count", "white")),
+                        rows=(
+                            (severity.capitalize(), count)
+                            for severity, count in severity_summary.items()
+                            if count > 0
+                        ),
+                    )
 
                 total_findings += len(report.findings)
 
-            print(
-                f"\n📊 Total findings across all applications: {total_findings}")
+            self.ui.message(
+                f"Total findings across all applications: {total_findings}"
+            )
 
             # Save combined report if requested
             if args.output:
                 output_path = self._resolve_output_path(
                     args.output, 'dast_demo')
                 self._save_demo_report(results, output_path, args.format)
-                print(f"📄 Combined report saved to: {output_path}")
+                self.ui.message(
+                    f"Combined report saved to: {output_path}",
+                    kind="success",
+                )
             else:
                 # Auto-save with timestamp if no output specified
                 auto_output_path = self._generate_auto_output_path(
                     'dast_demo', args.format)
                 self._save_demo_report(results, auto_output_path, args.format)
-                print(f"📄 Combined report auto-saved to: {auto_output_path}")
+                self.ui.message(
+                    f"Combined report auto-saved to: {auto_output_path}",
+                    kind="success",
+                )
 
         except Exception as e:
-            print(f"❌ Demo analysis failed: {str(e)}")
+            self.ui.message(f"Demo analysis failed: {e}", kind="error")
             if args.verbose:
                 import traceback
                 traceback.print_exc()
@@ -217,44 +279,54 @@ class DASTCLI:
     def _display_report(self, report: DynamicAnalysisReport, educational: bool, verbose: bool) -> None:
         """Display analysis results in a user-friendly format"""
 
-        print(f"\n🛡️ DYNAMIC SECURITY ANALYSIS REPORT")
-        print("=" * 60)
-        print(f"Target URL: {report.target_url}")
-        print(f"Scan Duration: {report.scan_duration:.1f} seconds")
-        print(f"Timestamp: {report.timestamp}")
-        print(f"Tools Used: {', '.join(report.tools_used)}")
-        print(f"Total Requests: {report.total_requests}")
-        print(f"Successful Responses: {report.successful_responses}")
-        print(f"Error Responses: {report.error_responses}")
+        self.ui.section("DYNAMIC SECURITY ANALYSIS REPORT")
+        self.ui.table(
+            title="Scan Details",
+            columns=(("Item", "cyan"), ("Value", "white")),
+            rows=(
+                ("Target URL", report.target_url),
+                ("Scan duration", f"{report.scan_duration:.1f} seconds"),
+                ("Timestamp", report.timestamp),
+                ("Tools used", ", ".join(report.tools_used) or "None"),
+                ("Total requests", report.total_requests),
+                ("Successful responses", report.successful_responses),
+                ("Error responses", report.error_responses),
+            ),
+        )
 
         # Summary statistics
         summary = report.summary
-        print(f"\n📊 SCAN SUMMARY")
-        print("-" * 30)
-        print(f"Total Findings: {summary['total_findings']}")
-
         severity_dist = summary['severity_distribution']
-        if any(severity_dist.values()):
-            print(f"Severity Distribution:")
-            for severity, count in severity_dist.items():
-                if count > 0:
-                    emoji = self._get_severity_emoji(severity)
-                    print(f"  {emoji} {severity.capitalize()}: {count}")
-
-        if summary.get('risk_score'):
-            print(f"Overall Risk Score: {summary['risk_score']:.1f}/100")
+        summary_rows = [
+            ("Total Findings:", summary['total_findings']),
+            *[
+                (severity.capitalize(), count)
+                for severity, count in severity_dist.items()
+                if count > 0
+            ],
+        ]
+        if summary.get('risk_score') is not None:
+            summary_rows.append(
+                ("Overall risk score", f"{summary['risk_score']:.1f}/100")
+            )
+        self.ui.table(
+            title="Scan Summary",
+            columns=(("Measure", "bold"), ("Result", "white")),
+            rows=summary_rows,
+        )
 
         # OWASP categories
         owasp_cats = summary.get('owasp_categories', {})
         if owasp_cats:
-            print(f"\nOWASP Top 10 Categories Found:")
-            for category, count in owasp_cats.items():
-                print(f"  • {category}: {count} finding(s)")
+            self.ui.table(
+                title="OWASP Top 10 Categories Found",
+                columns=(("Category", "cyan"), ("Findings", "white")),
+                rows=owasp_cats.items(),
+            )
 
         # Detailed findings
         if report.findings:
-            print(f"\n🔍 DETAILED FINDINGS")
-            print("-" * 40)
+            self.ui.section("Detailed Findings")
 
             # Group findings by severity
             findings_by_severity = {}
@@ -269,67 +341,118 @@ class DASTCLI:
             for severity in severity_order:
                 if severity in findings_by_severity:
                     findings = findings_by_severity[severity]
-                    emoji = self._get_severity_emoji(severity)
-                    print(
-                        f"\n{emoji} {severity.upper()} SEVERITY ({len(findings)} findings)")
+                    self.ui.table(
+                        title=(
+                            f"{severity.title()} severity "
+                            f"({len(findings)} findings)"
+                        ),
+                        columns=(
+                            ("Finding", "bold"),
+                            ("Tool", "cyan"),
+                            ("URL", "magenta"),
+                        ),
+                        rows=(
+                            (finding.title, finding.tool, finding.url)
+                            for finding in findings
+                        ),
+                    )
 
-                    for i, finding in enumerate(findings, 1):
-                        print(f"\n{i}. {finding.title}")
-                        print(f"   Tool: {finding.tool}")
-                        print(f"   URL: {finding.url}")
+                    for finding in findings:
+                        technical_details = []
                         if finding.method != "GET":
-                            print(f"   Method: {finding.method}")
+                            technical_details.append(
+                                f"Method: {finding.method}"
+                            )
                         if finding.status_code:
-                            print(f"   Status: {finding.status_code}")
+                            technical_details.append(
+                                f"Status: {finding.status_code}"
+                            )
 
                         # Educational explanations
                         if educational:
-                            print(f"   Description: {finding.description}")
-
+                            learning_details = [
+                                f"Description: {finding.description}"
+                            ]
                             if finding.cwe_id:
-                                print(f"   CWE ID: {finding.cwe_id}")
-
+                                learning_details.append(
+                                    f"CWE ID: {finding.cwe_id}"
+                                )
                             if finding.owasp_category:
-                                print(
-                                    f"   OWASP Category: {finding.owasp_category}")
-
+                                learning_details.append(
+                                    "OWASP Category: "
+                                    f"{finding.owasp_category}"
+                                )
                             if finding.payload:
-                                print(f"   Test Payload: {finding.payload}")
-
+                                learning_details.append(
+                                    f"Test payload: {finding.payload}"
+                                )
                             if finding.evidence:
-                                print(f"   Evidence: {finding.evidence}")
+                                learning_details.append(
+                                    f"Evidence: {finding.evidence}"
+                                )
 
                             # Add educational context from vulnerability database
                             if finding.cwe_id:
                                 vuln_info = self._get_vulnerability_info(
                                     finding.cwe_id)
                                 if vuln_info:
-                                    print(f"   💡 Education: {vuln_info}")
+                                    learning_details.append(
+                                        f"Education: {vuln_info}"
+                                    )
+                            self.ui.note(
+                                f"Learning Note: {finding.title}",
+                                learning_details,
+                                style="blue",
+                            )
 
                         # Verbose technical details
                         if verbose:
-                            print(f"   Confidence: {finding.confidence}")
+                            technical_details.append(
+                                f"Confidence: {finding.confidence}"
+                            )
                             if finding.response_time:
-                                print(
-                                    f"   Response Time: {finding.response_time:.3f}s")
+                                technical_details.append(
+                                    "Response time: "
+                                    f"{finding.response_time:.3f}s"
+                                )
+                        if technical_details:
+                            self.ui.note(
+                                f"Technical Details: {finding.title}",
+                                technical_details,
+                                style="cyan",
+                            )
         else:
             if self._target_unreachable(report):
-                print(f"\n❌ Target unreachable - no security testing was "
-                      f"performed on {report.target_url}")
-                print("⚠️  This is NOT a clean result. Every request failed, "
-                      "so nothing was scanned.")
-                print("Check that:")
-                print("• The application is running "
-                      "(cd docker && docker-compose up -d)")
-                print("• The URL and port are correct")
-                print("• You can reach it manually "
-                      f"(curl -I {report.target_url})")
+                self.ui.message(
+                    "Target unreachable - no security testing was performed "
+                    f"on {report.target_url}",
+                    kind="error",
+                )
+                self.ui.note(
+                    "This Is Not a Clean Result",
+                    [
+                        "Every request failed, so nothing was scanned",
+                        "Start the application with: "
+                        "cd docker && docker-compose up -d",
+                        "Check that the URL and port are correct",
+                        f"Test it manually with: curl -I {report.target_url}",
+                    ],
+                    style="yellow",
+                )
             else:
-                print(f"\n✅ No security issues found during dynamic analysis!")
-                print("This is good news, but remember:")
-                print("• Dynamic analysis only finds issues in tested paths")
-                print("• Combine with static analysis for comprehensive coverage")
-                print("• Consider manual testing for complex business logic")
+                self.ui.message(
+                    "No security issues found during dynamic analysis",
+                    kind="success",
+                )
+                self.ui.note(
+                    "What This Result Means",
+                    [
+                        "Dynamic analysis only finds issues in tested paths",
+                        "Combine it with static analysis for broader coverage",
+                        "Consider manual testing for complex business logic",
+                    ],
+                    style="blue",
+                )
 
     def _get_severity_emoji(self, severity: str) -> str:
         """Get emoji for severity level"""
@@ -355,9 +478,10 @@ class DASTCLI:
         }
 
         vuln_type = cwe_mapping.get(cwe_id)
-        if vuln_type and vuln_type in vulnerability_db:
-            vuln_info = vulnerability_db[vuln_type]
-            return vuln_info.get('student_explanation', 'No additional information available')
+        if vuln_type:
+            vuln_info = vulnerability_db.get_vulnerability_info(vuln_type)
+            if vuln_info:
+                return vuln_info.student_friendly_description
 
         return ""
 
@@ -412,7 +536,9 @@ class DASTCLI:
                 json_path = output_path.replace('.md', '.json')
                 with open(json_path, 'w') as f:
                     json.dump(report_dict, f, indent=2)
-                print(f"📄 JSON report saved to: {json_path}")
+                self.ui.message(
+                    f"JSON report saved to: {json_path}", kind="success"
+                )
 
                 # Generate markdown report
                 if MARKDOWN_AVAILABLE:
@@ -423,13 +549,20 @@ class DASTCLI:
                             analyser_type='dast',
                             output_file=os.path.basename(output_path)
                         )
-                        print(f"📄 Markdown report saved to: {output_path}")
+                        self.ui.message(
+                            f"Markdown report saved to: {output_path}",
+                            kind="success",
+                        )
                     except Exception as e:
                         logger.error(
                             f"Failed to generate markdown report: {e}")
-                        print(f"❌ Markdown generation failed: {e}")
+                        self.ui.message(
+                            f"Markdown generation failed: {e}", kind="error"
+                        )
                 else:
-                    print("❌ Markdown generation not available")
+                    self.ui.message(
+                        "Markdown generation not available", kind="error"
+                    )
 
             elif format_type == 'pdf':
                 # JSON + Markdown + PDF
@@ -437,7 +570,9 @@ class DASTCLI:
                 json_path = output_path.replace('.pdf', '.json')
                 with open(json_path, 'w') as f:
                     json.dump(report_dict, f, indent=2)
-                print(f"📄 JSON report saved to: {json_path}")
+                self.ui.message(
+                    f"JSON report saved to: {json_path}", kind="success"
+                )
 
                 # Generate markdown report
                 if MARKDOWN_AVAILABLE:
@@ -449,7 +584,10 @@ class DASTCLI:
                             analyser_type='dast',
                             output_file=os.path.basename(markdown_path)
                         )
-                        print(f"📄 Markdown report saved to: {markdown_path}")
+                        self.ui.message(
+                            f"Markdown report saved to: {markdown_path}",
+                            kind="success",
+                        )
 
                         # Convert to PDF
                         if PDF_AVAILABLE:
@@ -461,19 +599,31 @@ class DASTCLI:
                                     input_file=Path(markdown_path),
                                     output_file=Path(output_path)
                                 )
-                                print(f"📄 PDF report saved to: {output_path}")
+                                self.ui.message(
+                                    f"PDF report saved to: {output_path}",
+                                    kind="success",
+                                )
                             except Exception as e:
                                 logger.error(f"Failed to convert to PDF: {e}")
-                                print(f"❌ PDF conversion failed: {e}")
+                                self.ui.message(
+                                    f"PDF conversion failed: {e}",
+                                    kind="error",
+                                )
                         else:
-                            print("❌ PDF conversion not available")
+                            self.ui.message(
+                                "PDF conversion not available", kind="error"
+                            )
 
                     except Exception as e:
                         logger.error(
                             f"Failed to generate markdown report: {e}")
-                        print(f"❌ Markdown generation failed: {e}")
+                        self.ui.message(
+                            f"Markdown generation failed: {e}", kind="error"
+                        )
                 else:
-                    print("❌ Markdown generation not available")
+                    self.ui.message(
+                        "Markdown generation not available", kind="error"
+                    )
 
             else:  # txt format (legacy)
                 with open(output_path, 'w') as f:
@@ -489,7 +639,7 @@ class DASTCLI:
                     f.write(output_buffer.getvalue())
 
         except Exception as e:
-            print(f"Error saving report: {e}")
+            self.ui.message(f"Error saving report: {e}", kind="error")
 
     def _save_demo_report(self, results: Dict[str, DynamicAnalysisReport],
                           output_path: str, format_type: str) -> None:
@@ -524,7 +674,9 @@ class DASTCLI:
                         f.write("\n" + "=" * 50 + "\n\n")
 
         except Exception as e:
-            print(f"Error saving combined report: {e}")
+            self.ui.message(
+                f"Error saving combined report: {e}", kind="error"
+            )
 
 
 def main():
@@ -588,15 +740,21 @@ Examples:
     parser.add_argument('--quiet', '-q', action='store_true',
                         help='Quiet mode - minimal output')
 
+    parser.add_argument('--plain', action='store_true',
+                        help='Use simple text output without colours or tables')
+
     # Add health check arguments
     if HEALTH_CHECK_AVAILABLE:
         get_health_check_args(parser)
 
     args = parser.parse_args()
+    cli = DASTCLI(ui=TerminalUI(plain=args.plain))
 
     # Validate conflicting options
     if args.deep_scan and args.quick:
-        print("Error: Cannot use --deep-scan and --quick together")
+        cli.ui.message(
+            "Cannot use --deep-scan and --quick together", kind="error"
+        )
         sys.exit(1)
 
     # Configure logging based on verbosity
@@ -606,7 +764,6 @@ Examples:
         logger.setLevel(logging.DEBUG)
 
     # Initialize and run CLI
-    cli = DASTCLI()
     cli.run_analysis(args)
 
 

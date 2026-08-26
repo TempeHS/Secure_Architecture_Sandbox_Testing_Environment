@@ -15,6 +15,8 @@ from pathlib import Path
 # Add the src directory to the path
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 
+from terminal_ui import TerminalUI
+
 # Import health check integration
 try:
     from analyser.health_check_integration import (
@@ -71,12 +73,18 @@ Examples:
         action='store_true',
         help='Convert all JSON files in the specified directory'
     )
+    parser.add_argument(
+        '--plain',
+        action='store_true',
+        help='Use simple text output without colours or tables'
+    )
 
     # Add health check arguments if available
     if HEALTH_CHECK_AVAILABLE:
         get_health_check_args(parser)
 
     args = parser.parse_args()
+    ui = TerminalUI(plain=args.plain)
 
     # Run health check if available and not skipped
     if (HEALTH_CHECK_AVAILABLE and
@@ -86,108 +94,149 @@ Examples:
         ensure_apps_running(
             target=None,
             demo_apps=True,  # Check demo apps for report generation
-            verbose=verbose
+            verbose=verbose,
+            ui=ui,
         )
 
     # Check required arguments
     if not args.input and not args.convert_all:
-        print("❌ Input file or --convert-all required")
+        ui.message("Input file or --convert-all required", kind="error")
         return 1
 
     if args.convert_all and not args.input:
-        print("❌ Directory path required when using --convert-all")
+        ui.message(
+            "Directory path required when using --convert-all",
+            kind="error",
+        )
         return 1
 
     # Initialize generator
     try:
         generator = PdfReportGenerator(args.reports_dir)
     except Exception as e:
-        print(f"❌ Error initializing PDF generator: {e}", file=sys.stderr)
+        ui.message(
+            f"Error initialising PDF generator: {e}", kind="error"
+        )
         return 1
 
     # Main processing logic
     try:
         if args.convert_all:
-            return convert_all_files(generator, args)
+            return convert_all_files(generator, args, ui)
         else:
-            return convert_single_file(generator, args)
+            return convert_single_file(generator, args, ui)
 
     except KeyboardInterrupt:
-        print("\n❌ Operation cancelled by user")
+        ui.message("Operation cancelled by user", kind="warning")
         return 1
     except Exception as e:
-        print(f"❌ Unexpected error: {e}", file=sys.stderr)
+        ui.message(f"Unexpected error: {e}", kind="error")
         return 1
 
 
-def convert_all_files(generator, args):
+def convert_all_files(generator, args, ui: TerminalUI | None = None):
     """Convert all JSON files in a directory."""
+    ui = ui or TerminalUI()
     input_path = Path(args.input)
 
     if not input_path.exists():
-        print(f"❌ Directory does not exist: {input_path}")
+        ui.message(f"Directory does not exist: {input_path}", kind="error")
         return 1
 
     json_files = list(input_path.glob('*.json'))
 
     if not json_files:
-        print(f"❌ No JSON files found in: {input_path}")
+        ui.message(f"No JSON files found in: {input_path}", kind="error")
         return 1
 
-    print(f"📄 Found {len(json_files)} JSON files to convert")
+    ui.header(
+        "Batch Report Conversion",
+        subtitle="Converting security-analysis JSON files to PDF.",
+        details={
+            "Source directory": str(input_path),
+            "Output directory": str(Path(args.reports_dir).absolute()),
+            "Files found": str(len(json_files)),
+        },
+    )
 
     success_count = 0
     error_count = 0
 
     for json_file in json_files:
         try:
-            output_path = generator.convert_json_to_pdf(
-                str(json_file), args.type)
-            print(f"✅ Converted: {json_file.name} → {Path(output_path).name}")
+            with ui.activity(f"Converting {json_file.name}..."):
+                output_path = generator.convert_json_to_pdf(
+                    str(json_file), args.type)
+            ui.message(
+                f"Converted: {json_file.name} -> {Path(output_path).name}",
+                kind="success",
+            )
             success_count += 1
         except Exception as e:
-            print(f"❌ Error converting {json_file.name}: {e}", file=sys.stderr)
+            ui.message(
+                f"Error converting {json_file.name}: {e}", kind="error"
+            )
             error_count += 1
 
-    print("\n📊 Conversion Summary:")
-    print(f"   📁 Source directory: {input_path}")
-    print(f"   📁 Output directory: {Path(args.reports_dir).absolute()}")
-    print(f"   ✅ Successfully converted: {success_count}")
-    if error_count > 0:
-        print(f"   ❌ Errors: {error_count}")
+    ui.table(
+        title="Conversion Summary",
+        columns=(("Measure", "cyan"), ("Result", "white")),
+        rows=(
+            ("Source directory", input_path),
+            ("Output directory", Path(args.reports_dir).absolute()),
+            ("Successfully converted", success_count),
+            ("Errors", error_count),
+        ),
+    )
 
     return 0 if error_count == 0 else 1
 
 
-def convert_single_file(generator, args):
+def convert_single_file(generator, args, ui: TerminalUI | None = None):
     """Convert a single JSON file to PDF."""
+    ui = ui or TerminalUI()
     input_path = Path(args.input)
 
     if not input_path.exists():
-        print(f"❌ File does not exist: {input_path}")
+        ui.message(f"File does not exist: {input_path}", kind="error")
         return 1
 
     if not str(input_path).lower().endswith('.json'):
-        print(f"❌ Input file must be a JSON file: {input_path}")
+        ui.message(
+            f"Input file must be a JSON file: {input_path}", kind="error"
+        )
         return 1
 
-    try:
-        if args.output:
-            # Custom output filename specified - need to load JSON first
-            with open(input_path, 'r', encoding='utf-8') as f:
-                data = json.load(f)
-            output_path = generator.generate_report(
-                data, args.type or 'general', args.output)
-        else:
-            # Auto-generate output filename
-            output_path = generator.convert_json_to_pdf(
-                str(input_path), args.type)
+    ui.header(
+        "Security Report Conversion",
+        subtitle="Creating a PDF from analysis findings.",
+        details={
+            "Input": str(input_path),
+            "Analyser type": args.type or "Automatic detection",
+            "Output": args.output or "Automatically named",
+        },
+    )
 
-        print(f"✅ PDF report generated: {output_path}")
+    try:
+        with ui.activity("Generating PDF report..."):
+            if args.output:
+                # Custom output filename specified - need to load JSON first
+                with open(input_path, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                output_path = generator.generate_report(
+                    data, args.type or 'general', args.output)
+            else:
+                # Auto-generate output filename
+                output_path = generator.convert_json_to_pdf(
+                    str(input_path), args.type)
+
+        ui.message(
+            f"PDF report generated: {output_path}", kind="success"
+        )
         return 0
 
     except Exception as e:
-        print(f"❌ Error generating report: {e}", file=sys.stderr)
+        ui.message(f"Error generating report: {e}", kind="error")
         return 1
 
 

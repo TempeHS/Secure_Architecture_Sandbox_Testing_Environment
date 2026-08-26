@@ -37,6 +37,21 @@ python src/analyser/comprehensive_security_report.py http://localhost:5000 --inc
 python src/analyser/comprehensive_security_report.py http://localhost:5000 --quick-scan
 ```
 
+### Terminal Display
+
+The orchestrator uses labelled panels, phase progress and a combined risk table
+to show how SAST, DAST and network findings contribute to the final assessment.
+
+```bash
+# Use simple text without colours or table borders
+python src/analyser/comprehensive_security_report.py \
+    http://localhost:5000 --quick-scan --plain
+```
+
+Use `--plain` with screen readers or terminals that do not display colours
+well. It changes terminal presentation only; generated reports contain the same
+assessment data.
+
 ### Advanced Usage
 
 ```bash
@@ -68,6 +83,7 @@ python src/analyser/comprehensive_security_report.py http://localhost:5000 \
 | `--educational` | Enable educational mode with detailed explanations |
 | `--verbose` | Verbose output during execution |
 | `--quiet` | Quiet mode - minimal output |
+| `--plain` | Use simple terminal text without colours or table borders |
 
 ## Output Files
 
