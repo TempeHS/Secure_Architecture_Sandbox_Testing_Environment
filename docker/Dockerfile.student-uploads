@@ -1,4 +1,8 @@
 # Dockerfile for Student Uploads Application (Flask or Django)
+#
+# Designed to build whatever state the student's upload is in: missing or
+# broken requirements.txt, files in a sub-folder or zip, committed virtualenvs,
+# and so on. Problems are fixed where possible and reported at start-up.
 FROM python:3.11-slim
 
 # Set working directory
@@ -9,23 +13,28 @@ RUN apt-get update && apt-get install -y \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy requirements and install Python packages
-COPY uploads/requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Sandbox helpers live outside /app so they are never mistaken for student
+# files
+COPY docker/prepare_student_app.py docker/check_student_app.py \
+     docker/run_student_app.py docker/run_django.py docker/healthcheck.py \
+     /usr/local/lib/sandbox/
+COPY docker/entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
 
 # Copy application files
 COPY uploads/ .
 
-# Copy the entrypoint script
-COPY docker/entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
+# Fix layout, install requirements (never fails the build), and record what
+# was fixed or still needs attention for the start-up report
+RUN python /usr/local/lib/sandbox/prepare_student_app.py /app \
+        /usr/local/lib/sandbox/build_report.json
 
 # Create upload directories if needed
 RUN mkdir -p uploads temp && \
     chmod 755 uploads temp
 
-# Expose port 8000
-EXPOSE 8000
+# 8000: main app, 8001: optional api.py
+EXPOSE 8000 8001
 
-# Use the flexible entrypoint script to auto-detect app.py, main.py, run.py, or manage.py
+# Auto-detects app.py, main.py, run.py or manage.py (plus api.py if present)
 ENTRYPOINT ["/entrypoint.sh"]

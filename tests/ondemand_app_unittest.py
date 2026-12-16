@@ -48,8 +48,25 @@ class OnDemandAppTest(unittest.TestCase):
             'docker_service': 'student-uploads',
             'max_retries': 3,
             'wait_time': 15
+        },
+        8001: {
+            'name': 'Student Upload API (api.py)',
+            'expected_head_content': None,
+            # APIs often have no "/" route: any HTTP response means it is up
+            'accept_any_status': True,
+            # Only present when the student uploads an api.py
+            'optional': True,
+            'docker_service': 'student-uploads',
+            'max_retries': 3,
+            'wait_time': 15
         }
     }
+
+    @classmethod
+    def default_ports(cls) -> List[int]:
+        """Ports checked when none are specified (skips optional ones)."""
+        return [port for port, cfg in cls.APP_CONFIG.items()
+                if not cfg.get('optional')]
 
     def setUp(self):
         """Set up test environment."""
@@ -72,6 +89,10 @@ class OnDemandAppTest(unittest.TestCase):
         try:
             url = f"{self.base_url}:{port}"
             response = requests.get(url, timeout=self.timeout)
+
+            if self.APP_CONFIG.get(port, {}).get('accept_any_status'):
+                return True, (f"Port {port} responding "
+                              f"(status {response.status_code})")
 
             # For port 8000, only check status code
             if port == 8000:
@@ -268,7 +289,7 @@ class OnDemandAppTest(unittest.TestCase):
         """Test all configured applications."""
         failed_ports = []
 
-        for port in self.APP_CONFIG.keys():
+        for port in self.default_ports():
             if not self.check_app_on_port(port):
                 failed_ports.append(port)
 
@@ -291,7 +312,7 @@ def run_health_check(ports: Optional[List[int]] = None) -> Dict[int, bool]:
     test_instance.setUp()
 
     if ports is None:
-        ports = list(OnDemandAppTest.APP_CONFIG.keys())
+        ports = OnDemandAppTest.default_ports()
 
     results = {}
 

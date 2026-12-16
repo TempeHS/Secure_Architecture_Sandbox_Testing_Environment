@@ -97,13 +97,24 @@ services:
       - sandbox_network
     ports:
       - "8000:8000" # Map host 8000 to student uploads app port
+      - "8001:8001" # Map host 8001 to optional student api.py
     environment:
       - FLASK_ENV=development
       - FLASK_DEBUG=1
-      - DJANGO_SETTINGS_MODULE=config.settings
+      # No DJANGO_SETTINGS_MODULE here: run_django.py reads it from the
+      # student's manage.py, so projects with any name work
+    # Containment for untrusted student code
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL # Port 8000 is unprivileged, so no capabilities are needed
+    mem_limit: 512m
+    cpus: 0.5
+    pids_limit: 200 # Stops fork bombs from exhausting the host
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000", "||", "exit", "1"]
+      # Checks port 8000, plus 8001 when api.py exists (image has no curl)
+      test: ["CMD", "python", "/usr/local/lib/sandbox/healthcheck.py"]
       interval: 30s
       timeout: 10s
       retries: 3

@@ -10,7 +10,8 @@ echo "🔍 Pre-build validation and Docker setup..."
 declare -A service_files=(
     ["unsecure-pwa"]="samples/unsecure-pwa/main.py samples/unsecure-pwa/requirements.txt"
     ["vulnerable-flask"]="samples/vulnerable-flask-app/app.py samples/vulnerable-flask-app/requirements.txt"
-    ["student-uploads"]="uploads/app.py uploads/requirements.txt"
+    # student-uploads is not listed: its container accepts any entry point
+    # (app.py, main.py, run.py, manage.py, ...) and reports what's missing
     ["vulnerable-nodejs"]="samples/vulnerable-nodejs-app/app.js samples/vulnerable-nodejs-app/package.json"
 )
 

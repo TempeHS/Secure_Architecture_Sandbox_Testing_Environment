@@ -77,6 +77,9 @@ class DynamicAnalysisReport:
     successful_responses: int
     error_responses: int
     summary: Dict[str, Any]
+    # Requests that got no HTTP response at all (refused, timeout, DNS).
+    # None means not tracked. Unlike error_responses, a 404/401 isn't counted.
+    connection_failures: Optional[int] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert report to dictionary format"""
@@ -89,6 +92,7 @@ class DynamicAnalysisReport:
             'total_requests': self.total_requests,
             'successful_responses': self.successful_responses,
             'error_responses': self.error_responses,
+            'connection_failures': self.connection_failures,
             'summary': self.summary
         }
 
@@ -283,6 +287,7 @@ class DynamicAnalyser:
         self.request_count = 0
         self.successful_responses = 0
         self.error_responses = 0
+        self.connection_failures = 0
 
     def _check_tool_availability(self) -> Dict[str, bool]:
         """Check which external tools are available"""
@@ -322,6 +327,7 @@ class DynamicAnalyser:
         self.request_count = 0
         self.successful_responses = 0
         self.error_responses = 0
+        self.connection_failures = 0
 
         # 1. Basic connectivity and information gathering
         basic_findings = self._basic_reconnaissance(target_url)
@@ -373,7 +379,8 @@ class DynamicAnalyser:
             total_requests=self.request_count,
             successful_responses=self.successful_responses,
             error_responses=self.error_responses,
-            summary=summary
+            summary=summary,
+            connection_failures=self.connection_failures,
         )
 
         logger.info(
@@ -472,6 +479,8 @@ class DynamicAnalyser:
         except Exception as e:
             logger.error(f"Error in basic reconnaissance: {e}")
             self.error_responses += 1
+            if isinstance(e, requests.exceptions.RequestException):
+                self.connection_failures += 1
 
         return findings
 

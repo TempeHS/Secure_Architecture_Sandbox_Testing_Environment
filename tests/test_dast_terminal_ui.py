@@ -107,3 +107,18 @@ def test_unreachable_target_is_not_reported_as_clean():
     assert "Target unreachable" in rendered
     assert "nothing was scanned" in rendered
     assert "No security issues found" not in rendered
+
+
+def test_http_error_status_counts_as_reachable():
+    """An API answering 404/401 on "/" is up, not unreachable."""
+    report = create_report(reachable=False)  # 0 successful, 1 error response
+    report.connection_failures = 0  # ...but the server did respond
+
+    assert DASTCLI._target_unreachable(report) is False
+
+
+def test_connection_failure_counts_as_unreachable():
+    report = create_report(reachable=False)
+    report.connection_failures = 1  # refused / timed out
+
+    assert DASTCLI._target_unreachable(report) is True

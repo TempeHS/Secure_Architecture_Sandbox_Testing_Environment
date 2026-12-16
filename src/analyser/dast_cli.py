@@ -272,9 +272,17 @@ class DASTCLI:
 
     @staticmethod
     def _target_unreachable(report: DynamicAnalysisReport) -> bool:
-        """True when every request failed, so nothing was actually scanned."""
-        return (report.total_requests > 0
-                and report.successful_responses == 0)
+        """True when no request got an HTTP response, so nothing was scanned.
+
+        An HTTP error status (e.g. 404 or 401 from an API with no "/" route)
+        still means the server is up and was tested.
+        """
+        if report.total_requests == 0:
+            return False
+        failures = getattr(report, "connection_failures", None)
+        if failures is None:  # older reports: fall back to 2xx count
+            return report.successful_responses == 0
+        return failures >= report.total_requests
 
     def _display_report(self, report: DynamicAnalysisReport, educational: bool, verbose: bool) -> None:
         """Display analysis results in a user-friendly format"""

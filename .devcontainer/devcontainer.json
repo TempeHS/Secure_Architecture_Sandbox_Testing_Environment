@@ -126,6 +126,7 @@
   "forwardPorts": [
     8080,
     8000,
+    8001,
     5000,
     3000,
     9090
@@ -137,6 +138,10 @@
     },
     "8000": {
       "label": "Python Development Server",
+      "onAutoForward": "silent"
+    },
+    "8001": {
+      "label": "Student API (api.py)",
       "onAutoForward": "silent"
     },
     "5000": {
