@@ -176,7 +176,7 @@ These commands demonstrate **systematic vulnerability assessment** and **securit
 ### Static Analysis (SAST) - **Source Code Analysis**
 
 ```bash
-python src/analyser/analyse_cli.py samples/unsecure-pwa --tools all --educational --output detailed_sast_unsecure_pwa.pdf --format pdf --verbose
+python src/analyser/analyse_cli.py http://localhost:8000 --tools all --educational --output detailed_sast_unsecure_pwa.pdf --format pdf --verbose
 ```
 
 ### Dynamic Analysis (DAST) - **Runtime Testing**
