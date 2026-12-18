@@ -653,7 +653,7 @@ major changes **Command**: `python -m pytest tests/test_*.py -v`
 
 ## 📚 Additional Resources
 
-- [Docker Best Practices](https://docs.docker.com/develop/best-practices/)
+- [Docker Best Practices](https://docs.docker.com/build/building/best-practices/)
 - [GitHub Codespaces Documentation](https://docs.github.com/en/codespaces)
 - [Python Security Best Practices](https://python.org/dev/security/)
 - [OWASP Educational Resources](https://owasp.org/www-project-webgoat/)
